@@ -20,6 +20,13 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/SalmaGz/ScreenVeil-Download/releases"><img src="https://img.shields.io/github/downloads/SalmaGz/ScreenVeil-Download/total?style=for-the-badge&label=Downloaded&color=A884EE&labelColor=3B2F5C&logo=windows&logoColor=white" alt="Number of times ScreenVeil was downloaded"></a>
+  <a href="https://github.com/SalmaGz/ScreenVeil-Download/stargazers"><img src="https://img.shields.io/github/stars/SalmaGz/ScreenVeil-Download?style=for-the-badge&label=Stars&color=E98CC4&labelColor=3B2F5C&logo=github&logoColor=white" alt="GitHub stars"></a>
+  <br>
+  <sub>💜 You won't be the first: join everyone who has already downloaded it.</sub>
+</p>
+
+<p align="center">
   <img src="assets/instant-privacy.gif" width="720" alt="Pressing Ctrl + Alt + H blurs the whole screen, and pressing it again brings everything back">
 </p>
 
