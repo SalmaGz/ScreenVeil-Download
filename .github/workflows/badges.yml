@@ -5,12 +5,20 @@
 name: Update badges
 
 on:
+  # GitHub skips scheduled runs when it is busy, especially at the top of the hour,
+  # so the timer avoids round minutes. Removing a star sends no event, so only the
+  # timer (or any of the events below) catches it.
   schedule:
-    - cron: "*/5 * * * *"
+    - cron: "2-59/5 * * * *"
   watch:
     types: [started]
   release:
     types: [published]
+  fork:
+  issues:
+  issue_comment:
+  discussion:
+  discussion_comment:
   workflow_dispatch:
 
 permissions:
