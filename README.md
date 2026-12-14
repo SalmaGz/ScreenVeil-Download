@@ -20,8 +20,8 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/SalmaGz/ScreenVeil-Download/releases"><img src="https://img.shields.io/github/downloads/SalmaGz/ScreenVeil-Download/total?style=for-the-badge&label=Downloaded&color=A884EE&labelColor=3B2F5C&logo=windows&logoColor=white" alt="Number of times ScreenVeil was downloaded"></a>
-  <a href="https://github.com/SalmaGz/ScreenVeil-Download/stargazers"><img src="https://img.shields.io/github/stars/SalmaGz/ScreenVeil-Download?style=for-the-badge&label=Stars&color=E98CC4&labelColor=3B2F5C&logo=github&logoColor=white" alt="GitHub stars"></a>
+  <a href="https://github.com/SalmaGz/ScreenVeil-Download/releases"><img src="https://raw.githubusercontent.com/SalmaGz/ScreenVeil-Download/badges/downloads.svg" alt="Number of times ScreenVeil was downloaded"></a>
+  <a href="https://github.com/SalmaGz/ScreenVeil-Download/stargazers"><img src="https://raw.githubusercontent.com/SalmaGz/ScreenVeil-Download/badges/stars.svg" alt="GitHub stars"></a>
   <br>
   <sub>💜 You won't be the first: join everyone who has already downloaded it.</sub>
 </p>
