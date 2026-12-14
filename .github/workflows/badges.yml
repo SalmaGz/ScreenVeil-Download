@@ -48,9 +48,9 @@ jobs:
           badge stars.svg "label=Stars&message=$stars&color=E98CC4&logo=github"
           grep -q '<svg' downloads.svg && grep -q '<svg' stars.svg
 
-          # Skip the push when nothing changed.
-          base="https://raw.githubusercontent.com/$REPO/badges"
-          if curl -fsS "$base/counts.txt" 2>/dev/null | grep -qx "$downloads $stars"; then
+          # Skip the push when nothing changed. Read the branch through the API, not
+          # raw.githubusercontent.com, whose 5-minute cache could hide a recent change.
+          if gh api "repos/$REPO/contents/counts.txt?ref=badges" --jq .content 2>/dev/null | base64 -d 2>/dev/null | grep -qx "$downloads $stars"; then
             echo "Counts unchanged."; exit 0
           fi
           echo "$downloads $stars" > counts.txt
