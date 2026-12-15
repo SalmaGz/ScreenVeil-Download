@@ -31,6 +31,14 @@
   <img src="assets/instant-privacy.gif" width="720" alt="Pressing Ctrl + Alt + H blurs the whole screen, and pressing it again brings everything back">
 </p>
 
+<p align="center">
+  <img src="assets/cover-any-part.gif" width="720" alt="Pressing Ctrl + Alt + B and dragging over the chat covers just that part, while the rest of the screen stays usable">
+</p>
+
+<p align="center">
+  <img src="assets/cover-a-window.gif" width="720" alt="After Ctrl + Alt + B, clicking the chat window covers it. The cover moves with the chat, and the inbox clicked afterwards comes in front of it">
+</p>
+
 ---
 
 ## 🎬 See it in action
@@ -74,10 +82,6 @@ You're in a café, on a train, or at the office. Someone walks behind you... and
 </table>
 
 ### 🆕 New: cover a window, wherever it goes
-
-<p align="center">
-  <img src="assets/cover-a-window.gif" width="720" alt="After Ctrl + Alt + B, clicking the chat window covers it. The cover moves with the chat, and the inbox clicked afterwards comes in front of it">
-</p>
 
 Press **Ctrl + Alt + B**, then **click a window** instead of dragging. Its cover moves and resizes with it, hides while it's minimized, and disappears when you close the window. Any other window you open still comes in front normally.
 
