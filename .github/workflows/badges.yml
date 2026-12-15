@@ -2,14 +2,16 @@
 # shields.io caches its GitHub badges for 30 minutes (and GitHub's image proxy adds
 # more on top), so the counts are rendered here instead and served from the
 # `badges` branch, which GitHub caches for only 5 minutes.
+#
+# GitHub often skips scheduled runs for hours, so the timer can't be relied on.
+# Instead each run checks the counts every few minutes for several hours, then
+# starts the next run itself. The timer is only a backup that restarts the chain
+# if a run ever fails to start the next one. Cancelling a run by hand stops it.
 name: Update badges
 
 on:
-  # GitHub skips scheduled runs when it is busy, especially at the top of the hour,
-  # so the timer avoids round minutes. Removing a star sends no event, so only the
-  # timer (or any of the events below) catches it.
   schedule:
-    - cron: "2-59/5 * * * *"
+    - cron: "17 * * * *"
   watch:
     types: [started]
   release:
@@ -23,7 +25,10 @@ on:
 
 permissions:
   contents: write
+  actions: write
 
+# One run at a time. A run that starts while another is going waits (only the
+# newest waiting run is kept), so there is never more than one chain.
 concurrency:
   group: badges
   cancel-in-progress: false
@@ -31,28 +36,30 @@ concurrency:
 jobs:
   badges:
     runs-on: ubuntu-latest
+    timeout-minutes: 350
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
     steps:
-      - name: Render and publish the badges
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
+      - name: Keep the badges up to date
         run: |
+          cat > "$RUNNER_TEMP/update.sh" <<'SCRIPT'
           set -euo pipefail
           downloads=$(gh api --paginate "repos/$REPO/releases" --jq '.[].assets[].download_count' | awk '{s+=$1} END {print s+0}')
           stars=$(gh api "repos/$REPO" --jq .stargazers_count)
-          echo "downloads=$downloads stars=$stars"
-
-          mkdir out && cd out
-          badge() { curl -fsSL --retry 3 -o "$1" "https://img.shields.io/static/v1?style=for-the-badge&labelColor=3B2F5C&logoColor=white&$2"; }
-          badge downloads.svg "label=Downloaded&message=$downloads&color=A884EE&logo=windows"
-          badge stars.svg "label=Stars&message=$stars&color=E98CC4&logo=github"
-          grep -q '<svg' downloads.svg && grep -q '<svg' stars.svg
 
           # Skip the push when nothing changed. Read the branch through the API, not
           # raw.githubusercontent.com, whose 5-minute cache could hide a recent change.
           if gh api "repos/$REPO/contents/counts.txt?ref=badges" --jq .content 2>/dev/null | base64 -d 2>/dev/null | grep -qx "$downloads $stars"; then
-            echo "Counts unchanged."; exit 0
+            exit 0
           fi
+          echo "$(date -u +%H:%M) downloads=$downloads stars=$stars"
+
+          out=$(mktemp -d) && cd "$out"
+          badge() { curl -fsSL --retry 3 -o "$1" "https://img.shields.io/static/v1?style=for-the-badge&labelColor=3B2F5C&logoColor=white&$2"; }
+          badge downloads.svg "label=Downloaded&message=$downloads&color=A884EE&logo=windows"
+          badge stars.svg "label=Stars&message=$stars&color=E98CC4&logo=github"
+          grep -q '<svg' downloads.svg && grep -q '<svg' stars.svg
           echo "$downloads $stars" > counts.txt
 
           # One commit that replaces the branch, so it never grows.
@@ -62,3 +69,17 @@ jobs:
           git add downloads.svg stars.svg counts.txt
           git commit -qm "Badges: $downloads downloads, $stars stars"
           git push -qf "https://x-access-token:${GH_TOKEN}@github.com/$REPO.git" badges
+          SCRIPT
+
+          # About 5½ hours, checking every 3 minutes. A failed check (GitHub or
+          # shields.io briefly down) is just tried again next time.
+          end=$((SECONDS + 330 * 60))
+          while :; do
+            bash "$RUNNER_TEMP/update.sh" || echo "$(date -u +%H:%M) Update failed; trying again in 3 minutes."
+            [ "$SECONDS" -ge "$end" ] && break
+            sleep 180
+          done
+
+      - name: Start the next run
+        if: ${{ !cancelled() }}
+        run: gh workflow run badges.yml --repo "$REPO" --ref main
