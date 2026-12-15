@@ -1,0 +1,383 @@
+name: Build & release
+
+on:
+  push:
+    branches: [main, rust-rewrite]
+    tags: ['v*.*.*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+jobs:
+  build:
+    name: Build, test & package
+    runs-on: windows-latest
+    env:
+      CARGO_TERM_COLOR: always
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Rust
+        shell: pwsh
+        run: |
+          rustup toolchain install stable --profile minimal --component clippy,rustfmt
+          rustup default stable
+
+      - uses: actions/cache@v5
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: cargo-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: cargo-${{ runner.os }}-
+
+      - name: Work out version
+        id: version
+        shell: pwsh
+        run: |
+          $base = (Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"([^"]+)"' | Select-Object -First 1).Matches[0].Groups[1].Value
+          if ($env:GITHUB_REF -like 'refs/tags/v*') {
+            $version = $env:GITHUB_REF_NAME.Substring(1)
+            if (($version -split '[-+]')[0] -ne $base) {
+              throw "Tag $env:GITHUB_REF_NAME does not match version `"$base`" in Cargo.toml"
+            }
+          } else {
+            $version = "$base-ci.$env:GITHUB_RUN_NUMBER"
+          }
+          "version=$version" >> $env:GITHUB_OUTPUT
+          Write-Host "Version: $version"
+
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets --locked
+
+      - name: Test
+        run: cargo test --workspace --locked
+
+      - name: Install Inno Setup
+        shell: pwsh
+        run: |
+          if (-not (Get-ChildItem "${env:ProgramFiles(x86)}\Inno Setup*\ISCC.exe" -ErrorAction SilentlyContinue)) {
+            choco install innosetup -y --no-progress
+          }
+
+      - name: Build installer & portable zip
+        shell: pwsh
+        run: ./tools/build-installer.ps1 -Version '${{ steps.version.outputs.version }}' -SkipTests -Target x86_64-pc-windows-msvc
+
+      - name: Smoke-test the installer (silent install, launch, uninstall)
+        shell: pwsh
+        run: |
+          $setup = Get-ChildItem artifacts/installer/ScreenVeil-Setup-*.exe | Select-Object -First 1
+          $dir = Join-Path $env:RUNNER_TEMP 'ScreenVeilInstall'
+          $p = Start-Process $setup.FullName -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/CURRENTUSER', "/DIR=$dir" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "Setup exited with $($p.ExitCode)" }
+          $exe = Join-Path $dir 'ScreenVeil.exe'
+          if (-not (Test-Path $exe)) { throw 'ScreenVeil.exe was not installed' }
+          $env:SCREENVEIL_DATA_DIR = Join-Path $env:RUNNER_TEMP 'ScreenVeilData'
+          $app = Start-Process $exe -ArgumentList '--tray' -PassThru
+          Start-Sleep -Seconds 8
+          if ($app.HasExited) { throw "ScreenVeil exited early with code $($app.ExitCode)" }
+          if (-not (Test-Path (Join-Path $env:SCREENVEIL_DATA_DIR 'settings.json'))) { throw 'ScreenVeil did not create its settings file' }
+          Stop-Process -Id $app.Id -Force
+          Start-Sleep -Seconds 2
+          $uninstaller = Join-Path $dir 'unins000.exe'
+          $u = Start-Process $uninstaller -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -Wait -PassThru
+          if ($u.ExitCode -ne 0) { throw "Uninstall exited with $($u.ExitCode)" }
+          Start-Sleep -Seconds 2
+          if (Test-Path $exe) { throw 'Uninstall left ScreenVeil.exe behind' }
+          Write-Host 'Installer smoke test passed.'
+
+      - name: Build Microsoft Store package (MSIX)
+        shell: pwsh
+        run: ./tools/build-msix.ps1 -Exe artifacts/publish/win-x64/ScreenVeil.exe -Version '${{ steps.version.outputs.version }}'
+
+      - name: Smoke-test the Store package (install, launch, remove)
+        shell: pwsh
+        run: |
+          # The Store signs the real package. Here a copy is signed with a throw-away certificate
+          # (its subject must equal the manifest's Publisher) only so Windows lets us install it.
+          $msix = Get-ChildItem artifacts/store/*.msix | Select-Object -First 1
+          $identity = Get-Content packaging/msix/store-identity.json -Raw | ConvertFrom-Json
+          $cert = New-SelfSignedCertificate -Type Custom -Subject $identity.Publisher -KeyUsage DigitalSignature `
+            -FriendlyName 'ScreenVeil CI test (throw-away)' -CertStoreLocation Cert:\CurrentUser\My `
+            -TextExtension @('2.5.29.37={text}1.3.6.1.5.5.7.3.3', '2.5.29.19={text}')
+          $pfx = Join-Path $env:RUNNER_TEMP 'msix-test.pfx'
+          $password = ConvertTo-SecureString 'throwaway-ci-cert' -AsPlainText -Force
+          Export-PfxCertificate -Cert $cert -FilePath $pfx -Password $password | Out-Null
+          Import-PfxCertificate -FilePath $pfx -CertStoreLocation Cert:\LocalMachine\TrustedPeople -Password $password | Out-Null
+          $signed = Join-Path $env:RUNNER_TEMP 'ScreenVeil-test.msix'
+          Copy-Item $msix.FullName $signed
+          $signtool = (Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\signtool.exe" | Sort-Object FullName -Descending | Select-Object -First 1).FullName
+          & $signtool sign /fd SHA256 /f $pfx /p 'throwaway-ci-cert' $signed
+          if ($LASTEXITCODE -ne 0) { throw 'Signing the test copy failed' }
+
+          Add-AppxPackage -Path $signed
+          $package = Get-AppxPackage -Name $identity.IdentityName
+          if (-not $package) { throw 'The Store package did not install' }
+          Write-Host "Installed $($package.PackageFullName)"
+          Start-Process "shell:AppsFolder\$($package.PackageFamilyName)!App"
+          Start-Sleep -Seconds 10
+          $process = Get-Process ScreenVeil -ErrorAction SilentlyContinue
+          if (-not $process) { throw 'The packaged app did not start' }
+          Write-Host "Packaged ScreenVeil is running: $($process.Path)"
+          $settings = Get-ChildItem "$env:LOCALAPPDATA\Packages\$($package.PackageFamilyName)" -Recurse -Filter settings.json -ErrorAction SilentlyContinue | Select-Object -First 1
+          Write-Host "Settings file: $($settings.FullName)"
+          Stop-Process -Name ScreenVeil -Force
+          Start-Sleep -Seconds 2
+          Remove-AppxPackage -Package $package.PackageFullName
+          Write-Host 'Store package smoke test passed.'
+
+      - name: Test cover areas end to end, and capture Store screenshots
+        shell: pwsh
+        run: |
+          # Store screenshots must be at least 1366x768; GitHub's Windows Server runners default lower.
+          try { Set-DisplayResolution -Width 1920 -Height 1080 -Force -ErrorAction Stop } catch { Write-Host "Resolution unchanged: $_" }
+          Add-Type -AssemblyName System.Drawing, System.Windows.Forms
+          Add-Type @'
+          using System; using System.Runtime.InteropServices;
+          public static class Input {
+            [StructLayout(LayoutKind.Sequential)] public struct RECT { public int L, T, R, B; }
+            [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+            [DllImport("user32.dll")] public static extern void mouse_event(uint f, int x, int y, uint d, UIntPtr e);
+            [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr FindWindow(string c, string t);
+            [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
+            [DllImport("user32.dll")] public static extern void keybd_event(byte vk, byte scan, uint flags, UIntPtr extra);
+            [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+            [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
+            [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetClassName(IntPtr h, System.Text.StringBuilder s, int n);
+            [DllImport("user32.dll")] public static extern bool SystemParametersInfo(uint a, uint u, ref int p, uint f);
+            [DllImport("user32.dll", EntryPoint="SystemParametersInfo")] public static extern bool SpiSet(uint a, uint u, IntPtr p, uint f);
+            public static bool Anim() { int v = 1; SystemParametersInfo(0x1042, 0, ref v, 0); return v != 0; }
+            public static void SetAnim(bool on) { SpiSet(0x1043, 0, (IntPtr)(on ? 1 : 0), 2); }
+            public static void Down(uint f) { mouse_event(f, 0, 0, 0, UIntPtr.Zero); }
+            public static void Key(byte vk, bool up) { keybd_event(vk, 0, (up ? 2u : 0u) | (vk == 0x5B ? 1u : 0u), UIntPtr.Zero); }
+            public static string ForegroundClass() { var s = new System.Text.StringBuilder(128); GetClassName(GetForegroundWindow(), s, 128); return s.ToString(); }
+          }
+          '@
+          $LEFTDOWN = 0x2; $LEFTUP = 0x4; $RIGHTDOWN = 0x8; $RIGHTUP = 0x10
+          $out = 'artifacts/screenshots'; New-Item -ItemType Directory -Force $out | Out-Null
+          function Shot([string]$name) {
+            $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+            $bmp = New-Object System.Drawing.Bitmap($b.Width, $b.Height)
+            $g = [System.Drawing.Graphics]::FromImage($bmp); $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size); $g.Dispose()
+            $bmp.Save((Join-Path $out "$name.png"), [System.Drawing.Imaging.ImageFormat]::Png); $bmp.Dispose()
+            Write-Host "Captured $name ($($b.Width)x$($b.Height))"
+          }
+          # [NullString]::Value, not $null: PowerShell turns $null into "" for string arguments, which
+          # would only find windows with an empty title.
+          function Find([string]$class) { [Input]::FindWindow($class, [NullString]::Value) }
+          # A window handle is a struct, which PowerShell always treats as true: compare with Zero.
+          function Exists([string]$class) { (Find $class) -ne [IntPtr]::Zero }
+          function CoverRect { $h = Find 'ScreenVeil.Cover'; if ($h -eq [IntPtr]::Zero) { return $null }; $r = New-Object Input+RECT; [Input]::GetWindowRect($h, [ref]$r) | Out-Null; "$($r.L),$($r.T),$($r.R),$($r.B)" }
+
+          $switchers = 'MultitaskingViewFrame', 'TaskSwitcherWnd', 'XamlExplorerHostIslandWindow', 'ForegroundStaging'
+          function SwitcherOpen { $c = [Input]::ForegroundClass(); if ($switchers -contains $c) { return $c }; foreach ($s in 'MultitaskingViewFrame', 'TaskSwitcherWnd') { $h = Find $s; if ($h -ne [IntPtr]::Zero -and [Input]::IsWindowVisible($h)) { return $s } }; return $null }
+          function WinTab { [Input]::Key(0x5B, $false); [Input]::Key(0x09, $false); [Input]::Key(0x09, $true); [Input]::Key(0x5B, $true) }
+          function AltTab([string]$name) { [Input]::Key(0x12, $false); [Input]::Key(0x09, $false); [Input]::Key(0x09, $true); Start-Sleep -Milliseconds 1200; $o = SwitcherOpen; Shot $name; [Input]::Key(0x12, $true); return $o }
+          # Opens Task View without the keyboard (like a touchpad swipe) and returns how many ms it
+          # stayed open, or -1 if it was still open after 3 seconds.
+          function TaskViewOpenMs([string]$name) {
+            (New-Object -ComObject Shell.Application).WindowSwitcher()
+            $sw = [Diagnostics.Stopwatch]::StartNew(); $seen = $false
+            while ($sw.ElapsedMilliseconds -lt 3000) { if (SwitcherOpen) { $seen = $true } elseif ($seen -or $sw.ElapsedMilliseconds -gt 1500) { break }; Start-Sleep -Milliseconds 20 }
+            Shot $name
+            if (SwitcherOpen) { return -1 }; return $sw.ElapsedMilliseconds
+          }
+
+          $data = Join-Path $env:RUNNER_TEMP 'ScreenVeilShots'; New-Item -ItemType Directory -Force $data | Out-Null
+          @{ OnboardingCompleted = $true; TrayTipShown = $true } | ConvertTo-Json | Set-Content (Join-Path $data 'settings.json')
+          $env:SCREENVEIL_DATA_DIR = $data
+          (New-Object -ComObject Shell.Application).MinimizeAll()
+          # Animations on, as on a normal PC, so the test sees ScreenVeil switch them off and back.
+          [Input]::SetAnim($true); Write-Host "Animations on before the test: $([Input]::Anim())"
+          Start-Sleep -Seconds 2
+          $exe = 'artifacts/publish/win-x64/ScreenVeil.exe'
+          $app = Start-Process $exe -ArgumentList '--tray' -PassThru
+          Start-Sleep -Seconds 6
+          try {
+            # 1. The cover shortcut opens the chooser; drag out an area.
+            Start-Process $exe -ArgumentList '--cover' -Wait
+            Start-Sleep -Seconds 2
+            $chooser = (Find 'ScreenVeil.SelectArea')
+            Write-Host "Chooser window open: $($chooser -ne [IntPtr]::Zero)"
+            Shot 'debug-1-chooser'
+            $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+            $x1 = [int]($b.Width * 0.62); $y1 = [int]($b.Height * 0.18); $x2 = [int]($b.Width * 0.92); $y2 = [int]($b.Height * 0.63)
+            [Input]::SetCursorPos($x1, $y1) | Out-Null; Start-Sleep -Milliseconds 200; [Input]::Down($LEFTDOWN)
+            foreach ($i in 1..20) { [Input]::SetCursorPos($x1 + ($x2 - $x1) * $i / 20, $y1 + ($y2 - $y1) * $i / 20) | Out-Null; Start-Sleep -Milliseconds 25 }
+            [Input]::Down($LEFTUP)
+            Start-Sleep -Seconds 3
+            Write-Host "Chooser still open after the drag: $((Find 'ScreenVeil.SelectArea') -ne [IntPtr]::Zero)"
+            Shot 'debug-2-after-drag'
+            $rect = CoverRect
+            if (-not $rect) { throw 'No cover appeared after choosing an area' }
+            Write-Host "Cover created at $rect"
+            Shot 'cover-area'
+
+            # 2. Dragging, clicking and right-clicking the cover must neither move nor remove it.
+            $cx = [int](($x1 + $x2) / 2); $cy = [int](($y1 + $y2) / 2)
+            [Input]::SetCursorPos($cx, $cy) | Out-Null; [Input]::Down($LEFTDOWN)
+            foreach ($i in 1..10) { [Input]::SetCursorPos($cx - 30 * $i, $cy + 20 * $i) | Out-Null; Start-Sleep -Milliseconds 25 }
+            [Input]::Down($LEFTUP)
+            [Input]::SetCursorPos($x2 - 2, $y2 - 2) | Out-Null; [Input]::Down($LEFTDOWN); [Input]::SetCursorPos($x2 + 150, $y2 + 100) | Out-Null; Start-Sleep -Milliseconds 100; [Input]::Down($LEFTUP)
+            [Input]::SetCursorPos($cx, $cy) | Out-Null; [Input]::Down($RIGHTDOWN); [Input]::Down($RIGHTUP)
+            Start-Sleep -Seconds 1
+            [System.Windows.Forms.SendKeys]::SendWait('{ESC}')
+            Start-Sleep -Seconds 1
+            $after = CoverRect
+            if ($after -ne $rect) { throw "The cover moved or disappeared after clicks: '$rect' -> '$after'" }
+            Write-Host 'The cover stayed locked through drags and clicks.'
+
+            # 2b. While covered, Task View and Alt+Tab must not show window previews either.
+            WinTab; Start-Sleep -Seconds 2
+            $open = SwitcherOpen; Shot 'debug-2b-win-tab-covered'
+            if ($open) { throw "Win+Tab opened $open while a cover was showing" }
+            $open = AltTab 'debug-2c-alt-tab-covered'
+            if ($open) { throw "Alt+Tab opened $open while a cover was showing" }
+            $ms = TaskViewOpenMs 'debug-2d-task-view-covered'
+            if ($ms -lt 0) { throw 'Task View opened directly stayed open over the cover' }
+            if (-not (CoverRect)) { throw 'The cover disappeared' }
+            Write-Host "While covered: Win+Tab and Alt+Tab opened nothing; Task View opened directly was gone after $ms ms."
+            if ([Input]::Anim()) { throw 'Windows animations stayed on while a cover was showing' }
+            Write-Host 'Windows animations are off while the cover shows.'
+
+            # 3. The shortcut again removes it.
+            Start-Process $exe -ArgumentList '--cover' -Wait
+            Start-Sleep -Seconds 2
+            if (CoverRect) { throw 'The cover shortcut did not remove the cover' }
+            Write-Host 'The cover shortcut removed the cover.'
+            if (-not [Input]::Anim()) { throw 'Windows animations were not turned back on after the cover was removed' }
+
+            # 4. The next press asks for a new area instead of bringing the old one back.
+            Start-Process $exe -ArgumentList '--cover' -Wait
+            Start-Sleep -Seconds 2
+            if (CoverRect) { throw 'An old cover came back' }
+            if (-not (Exists 'ScreenVeil.SelectArea')) { throw 'The chooser did not open for a new area' }
+            [System.Windows.Forms.SendKeys]::SendWait('{ESC}')
+            Start-Sleep -Seconds 1
+            Write-Host 'Cover areas behave as designed.'
+
+            # 5. While veiled, Windows' switchers must not show what's behind the veil.
+            # Baseline: without the veil, Win+Tab does open Task View on this machine.
+            WinTab; Start-Sleep -Seconds 2
+            $baseline = SwitcherOpen
+            Write-Host "Unveiled, Win+Tab opened: '$baseline' (foreground: $([Input]::ForegroundClass()))"
+            Shot 'debug-3-task-view-unveiled'
+            [System.Windows.Forms.SendKeys]::SendWait('{ESC}'); Start-Sleep -Seconds 1
+
+            Start-Process $exe -ArgumentList '--toggle' -Wait
+            Start-Sleep -Seconds 3
+            Shot 'veil-frosted-glass'
+            if (-not (Exists 'ScreenVeil.Veil')) { throw 'The veil did not appear' }
+
+            WinTab; Start-Sleep -Seconds 2
+            $open = SwitcherOpen; Shot 'debug-4-win-tab-veiled'
+            if ($open) { throw "Win+Tab opened $open while veiled" }
+            Write-Host "Win+Tab while veiled: nothing opened (foreground: $([Input]::ForegroundClass()))"
+
+            $open = AltTab 'debug-5-alt-tab-veiled'
+            if ($open) { throw "Alt+Tab opened $open while veiled" }
+            Write-Host 'Alt+Tab while veiled: nothing opened.'
+
+            # Opening Task View without the keyboard (like a touchpad swipe) gets it closed again.
+            $ms = TaskViewOpenMs 'debug-6-task-view-opened-directly'
+            if ($ms -lt 0) { throw 'Task View opened directly stayed open over the veil' }
+            if (-not (Exists 'ScreenVeil.Veil')) { throw 'The veil disappeared' }
+            Write-Host "Task View opened directly was gone after $ms ms."
+            if ([Input]::Anim()) { throw 'Windows animations stayed on while veiled' }
+
+            # ScreenVeil's own shortcut still gets through: Ctrl+Alt+H unveils.
+            [Input]::Key(0x11, $false); [Input]::Key(0x12, $false); [Input]::Key(0x48, $false); [Input]::Key(0x48, $true); [Input]::Key(0x12, $true); [Input]::Key(0x11, $true)
+            Start-Sleep -Seconds 2
+            if (Exists 'ScreenVeil.Veil') { throw 'Ctrl+Alt+H did not unveil while the guard was on' }
+            Write-Host 'Ctrl+Alt+H still unveils. Veil guard works.'
+            if (-not [Input]::Anim()) { throw 'Windows animations were not turned back on after unveiling' }
+            Write-Host 'Windows animations were switched off while protecting the screen and restored after.'
+          } finally {
+            Stop-Process -Id $app.Id -Force -ErrorAction SilentlyContinue
+            Write-Host '--- ScreenVeil log'
+            Get-Content (Join-Path $data 'logs/screenveil.log') -ErrorAction SilentlyContinue
+          }
+
+      - name: Test that Auto-Veil waits while a video plays
+        shell: pwsh
+        run: ./tools/test-auto-veil-video.ps1 -Exe artifacts/publish/win-x64/ScreenVeil.exe
+
+      - name: Upload screenshots
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: store-screenshots
+          path: artifacts/screenshots/*.png
+          if-no-files-found: ignore
+
+      - name: Upload Store package
+        uses: actions/upload-artifact@v7
+        with:
+          name: ScreenVeil-${{ steps.version.outputs.version }}-store
+          path: artifacts/store/*.msix
+          if-no-files-found: error
+
+      - name: Upload installer artifacts
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: ScreenVeil-${{ steps.version.outputs.version }}
+          path: artifacts/installer/*
+          if-no-files-found: error
+
+  release:
+    name: Publish GitHub release
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Download build artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run download ${{ github.run_id }} --repo ${{ github.repository }} --name "ScreenVeil-${{ needs.build.outputs.version }}" --dir dist
+
+      - name: Extract release notes from CHANGELOG.md
+        shell: bash
+        run: |
+          version='${{ needs.build.outputs.version }}'
+          awk -v v="$version" '
+            $0 ~ "^## \\[" v "\\]" { found=1; next }
+            found && /^## \[/ { exit }
+            found { print }
+          ' CHANGELOG.md > notes.md
+          if [ ! -s notes.md ]; then echo "See CHANGELOG.md for details." > notes.md; fi
+          {
+            echo
+            echo '---'
+            echo '**Install:** download `ScreenVeil-Setup-'"$version"'.exe`, double-click it and follow the steps. No other downloads are needed.'
+            echo
+            echo 'Windows may show "Windows protected your PC" because the installer is not code-signed yet: click **More info → Run anyway**.'
+          } >> notes.md
+
+      - name: Create release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version='${{ needs.build.outputs.version }}'
+          flags=()
+          if [[ "$version" == *-* ]]; then flags+=(--prerelease); else flags+=(--latest); fi
+          gh release create "$GITHUB_REF_NAME" dist/* \
+            --title "ScreenVeil $version" \
+            --notes-file notes.md \
+            "${flags[@]}"

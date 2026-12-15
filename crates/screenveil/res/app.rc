@@ -1,0 +1,5 @@
+#include <winuser.h>
+
+// Icon id 1 is what Explorer, the taskbar and the installer show.
+1 ICON "ScreenVeil.ico"
+CREATEPROCESS_MANIFEST_RESOURCE_ID RT_MANIFEST "ScreenVeil.manifest"

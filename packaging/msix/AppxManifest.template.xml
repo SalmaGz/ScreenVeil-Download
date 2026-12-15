@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  ScreenVeil MSIX package manifest (Microsoft Store).
+  Tokens like $IdentityName$ are filled in by tools\build-msix.ps1 from packaging\msix\store-identity.json.
+  The Store signs the package it distributes, which is what makes Windows (and Smart App Control) trust it.
+-->
+<Package
+  xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
+  xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
+  xmlns:desktop="http://schemas.microsoft.com/appx/manifest/desktop/windows10"
+  xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
+  IgnorableNamespaces="uap desktop rescap">
+
+  <Identity
+    Name="$IdentityName$"
+    Publisher="$Publisher$"
+    Version="$Version$"
+    ProcessorArchitecture="x64" />
+
+  <Properties>
+    <DisplayName>ScreenVeil</DisplayName>
+    <PublisherDisplayName>$PublisherDisplayName$</PublisherDisplayName>
+    <Logo>Assets\StoreLogo.png</Logo>
+    <Description>Your digital privacy curtain: veil your screen with one shortcut, or cover just part of it.</Description>
+  </Properties>
+
+  <Dependencies>
+    <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.17763.0" MaxVersionTested="10.0.26100.0" />
+  </Dependencies>
+
+  <Resources>
+    <Resource Language="en-us" />
+  </Resources>
+
+  <Applications>
+    <Application Id="App" Executable="ScreenVeil.exe" EntryPoint="Windows.FullTrustApplication">
+      <uap:VisualElements
+        DisplayName="ScreenVeil"
+        Description="Your digital privacy curtain"
+        BackgroundColor="transparent"
+        Square150x150Logo="Assets\Square150x150Logo.png"
+        Square44x44Logo="Assets\Square44x44Logo.png">
+        <uap:DefaultTile Wide310x150Logo="Assets\Wide310x150Logo.png" ShortName="ScreenVeil" />
+      </uap:VisualElements>
+      <Extensions>
+        <!-- "Start with Windows" for the packaged app (a packaged app can't use the Run registry key). -->
+        <desktop:Extension Category="windows.startupTask" Executable="ScreenVeil.exe" EntryPoint="Windows.FullTrustApplication">
+          <desktop:StartupTask TaskId="ScreenVeilStartup" Enabled="false" DisplayName="ScreenVeil" />
+        </desktop:Extension>
+      </Extensions>
+    </Application>
+  </Applications>
+
+  <Capabilities>
+    <!-- ScreenVeil is a classic desktop app (global shortcuts, always-on-top veil, tray icon). -->
+    <rescap:Capability Name="runFullTrust" />
+  </Capabilities>
+</Package>

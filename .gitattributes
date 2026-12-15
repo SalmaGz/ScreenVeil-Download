@@ -1,1 +1,15 @@
+* text=auto
+
+*.rs     text
+*.toml   text
+*.ps1    text eol=crlf
+*.iss    text eol=crlf
+*.md     text
+
+*.ico  binary
+*.png  binary
+*.bmp  binary
+*.jpg  binary
+*.gif  binary
+*.mp4  binary
 *.html linguist-documentation

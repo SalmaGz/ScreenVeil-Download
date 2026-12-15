@@ -121,11 +121,43 @@ ScreenVeil then lives in the system tray (bottom-right, next to the clock).
 
 **The veil won't go away!** Press **Ctrl + Alt + H** again. A cover won't go away? Press **Ctrl + Alt + B**.
 
-**Where's the source code?** ScreenVeil is free to use but not open source, so this page only shares the app itself.
+**Is it open source?** Yes! The full source code is right here in this repository, under the GPL-3.0 license. See [For developers](#%EF%B8%8F-for-developers) below.
+
+## 🛠️ For developers
+
+ScreenVeil is written in **Rust** (egui for the dashboard, the Win32 API for the veil and covers). Contributions, bug reports and ideas are welcome!
+
+Requirements: Windows 10/11 and the [Rust toolchain](https://rustup.rs) (MSVC). For the installer, also [Inno Setup 6](https://jrsoftware.org/isinfo.php).
+
+```powershell
+cargo build --release
+cargo test --workspace
+cargo run --release
+```
+
+Build the installer, portable zip and checksums into `artifacts\installer`:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File tools\build-installer.ps1
+```
+
+Set `SCREENVEIL_DATA_DIR` to a throw-away folder while testing, so your real settings aren't touched.
+
+| Path | What's inside |
+|---|---|
+| `crates/screenveil-core` | Platform-neutral logic: settings, scenes, cover areas, shortcuts. Unit-tested. |
+| `crates/screenveil` | The Windows app: veil windows, covers, rendering, the dashboard and Win32 wrappers. |
+| `installer/` | Inno Setup script for `ScreenVeil-Setup.exe`. |
+| `tools/` | Installer, Store package and artwork scripts. |
+| `.github/workflows/` | CI: a full Windows build, tests and an installer smoke test on every push. |
+
+See [CHANGELOG.md](CHANGELOG.md) for what changed in each version.
 
 ## 📄 License
 
-ScreenVeil is free to download and use, but it is **not open source**. Please don't re-upload, sell or modify the app, its video or its artwork; sharing a link to this page is always welcome. See [LICENSE](LICENSE) for the full terms.
+ScreenVeil is free and open-source software under the [GNU General Public License v3.0 or later](LICENSE). You may use, study, change and share it. If you share ScreenVeil or a changed version, you must also share its source code under the same license.
+
+The license covers the code. The ScreenVeil name and logo are not licensed for other products: forks must use their own name and branding.
 
 ---
 
@@ -133,4 +165,4 @@ ScreenVeil is free to download and use, but it is **not open source**. Please do
   <img src="assets/banner.png" width="560" alt="ScreenVeil: Your screen. Your space. Your privacy.">
 </p>
 
-<p align="center"><sub>© 2026 ScreenVeil (SalmaGz). All rights reserved.</sub></p>
+<p align="center"><sub>© 2026 SalmaGz · Free and open source under GPL-3.0</sub></p>

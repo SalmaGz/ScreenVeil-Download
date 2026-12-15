@@ -1,0 +1,15 @@
+{
+  "voice": "en-US-AvaNeural",
+  "rate": "-4%",
+  "lines": [
+    { "id": "hook",      "text": "You're in a café. Someone leans in... and your screen is wide open." },
+    { "id": "intro",     "text": "Meet ScreenVeil. A soft privacy curtain for your Windows screen." },
+    { "id": "veil",      "text": "Press Control, Alt, H, and everything melts into a frosted blur. Press it again, and you're right back where you were." },
+    { "id": "wallpaper", "text": "Prefer a disguise? Show your own wallpaper, so it simply looks like an empty desktop." },
+    { "id": "covers",    "text": "Need to hide just one part? Draw a cover over a chat or an email, and keep working on everything else." },
+    { "id": "locked",    "text": "Covers are locked in place. Only your shortcut can lift them." },
+    { "id": "features",  "text": "There's a panic button, an automatic veil when you step away, and no one can close ScreenVeil without your PIN." },
+    { "id": "offline",   "text": "It works completely offline. No account. No tracking." },
+    { "id": "outro",     "text": "ScreenVeil. Your screen. Your space. Your privacy." }
+  ]
+}

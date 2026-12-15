@@ -1,0 +1,53 @@
+name: Quick check
+
+# Fast feedback while developing: type-checks the Windows build from Linux (no linking)
+# and runs the platform-neutral core tests. The full Windows build lives in build.yml.
+on:
+  push:
+    branches-ignore: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    env:
+      CARGO_TERM_COLOR: never
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Rust
+        run: |
+          rustup toolchain install stable --profile minimal --component clippy --target x86_64-pc-windows-gnu
+          rustup default stable
+
+      - uses: actions/cache@v5
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: check-${{ hashFiles('Cargo.lock') }}
+          restore-keys: check-
+
+      - name: Check (Windows target)
+        run: cargo clippy --workspace --target x86_64-pc-windows-gnu --message-format short 2>&1 | tee check.log; exit ${PIPESTATUS[0]}
+
+      - name: Core tests
+        if: always()
+        run: cargo test -p screenveil-core 2>&1 | tee -a check.log; exit ${PIPESTATUS[0]}
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: check-log
+          # Cargo.lock too: when dependencies change, this is the resolved lock file to commit.
+          path: |
+            check.log
+            Cargo.lock

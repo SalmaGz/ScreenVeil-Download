@@ -1,0 +1,6 @@
+{
+  "_comment": "Copy these three values from Partner Center > your app > Product management > Product identity. Until then the placeholders below let CI build and test the package, but it can't be submitted.",
+  "IdentityName": "ScreenVeil.Placeholder",
+  "Publisher": "CN=00000000-0000-0000-0000-000000000000",
+  "PublisherDisplayName": "ScreenVeil"
+}

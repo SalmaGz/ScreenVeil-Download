@@ -1,0 +1,40 @@
+# Build output
+bin/
+obj/
+artifacts/
+publish/
+TestResults/
+*.binlog
+
+# IDEs
+.vs/
+.vscode/
+.idea/
+*.user
+*.suo
+*.rsuser
+*.DotSettings.user
+
+# OS
+Thumbs.db
+Desktop.ini
+.DS_Store
+
+# Secrets — never commit these
+*.pfx
+*.p12
+*.snk
+*.key
+.env
+.env.*
+secrets.json
+
+# Local tooling
+.claude/
+
+# Rust
+target/
+
+# Promo video build outputs (regenerate with promo/make-video.ps1)
+promo/build/
+promo/out/
