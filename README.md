@@ -6,7 +6,8 @@
 
 <p align="center">
   <b>A soft privacy curtain for your Windows screen.</b><br>
-  One shortcut, and everything on your screen melts into a frosted blur.
+  One shortcut, and everything on your screen melts into a frosted blur.<br>
+  <sub>Free, open source (GPL-3.0) and 100% offline.</sub>
 </p>
 
 <p align="center">
