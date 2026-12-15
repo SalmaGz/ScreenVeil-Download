@@ -84,15 +84,23 @@ pub struct CoverArea {
     pub width: i32,
     pub height: i32,
     pub look: CoverLook,
+    /// The window this cover follows, if it isn't a fixed part of the screen.
+    pub window: Option<isize>,
 }
 
 impl CoverArea {
     pub const MIN_SIZE: i32 = 24;
 
     pub fn new(x: i32, y: i32, width: i32, height: i32, look: CoverLook) -> Self {
-        let mut area = Self { id: Uuid::new_v4(), x, y, width, height, look };
+        let mut area = Self { id: Uuid::new_v4(), x, y, width, height, look, window: None };
         area.sanitize();
         area
+    }
+
+    /// A cover that stays over a window. Always a blur: a piece of wallpaper moving over other windows
+    /// would stand out.
+    pub fn following(window: isize, x: i32, y: i32, width: i32, height: i32) -> Self {
+        Self { window: Some(window), ..Self::new(x, y, width, height, CoverLook::Blur) }
     }
 
     /// Keeps the area a usable size.
@@ -201,6 +209,8 @@ pub enum VeilTrigger {
     WindowsLock,
     Idle,
     Startup,
+    /// The displays changed while part of the screen was covered.
+    DisplayChange,
     Preview,
 }
 
@@ -214,6 +224,7 @@ impl VeilTrigger {
             Self::WindowsLock => "Windows lock",
             Self::Idle => "Idle",
             Self::Startup => "Startup",
+            Self::DisplayChange => "Displays changed",
             Self::Preview => "Preview",
         }
     }

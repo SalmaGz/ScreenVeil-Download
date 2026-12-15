@@ -156,6 +156,13 @@ jobs:
             [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetClassName(IntPtr h, System.Text.StringBuilder s, int n);
             [DllImport("user32.dll")] public static extern bool SystemParametersInfo(uint a, uint u, ref int p, uint f);
             [DllImport("user32.dll", EntryPoint="SystemParametersInfo")] public static extern bool SpiSet(uint a, uint u, IntPtr p, uint f);
+            [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern IntPtr FindWindowEx(IntPtr p, IntPtr after, string c, string t);
+            [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
+            public static int Count(string c) { int n = 0; for (var h = FindWindowEx(IntPtr.Zero, IntPtr.Zero, c, null); h != IntPtr.Zero; h = FindWindowEx(IntPtr.Zero, h, c, null)) n++; return n; }
+            [DllImport("user32.dll")] public static extern bool MoveWindow(IntPtr h, int x, int y, int w, int t, bool r);
+            [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int c);
+            [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr h, int a, out RECT r, int s);
+            public static string Frame(IntPtr h) { RECT r; DwmGetWindowAttribute(h, 9, out r, 16); return r.L + "," + r.T + "," + r.R + "," + r.B; }
             public static bool Anim() { int v = 1; SystemParametersInfo(0x1042, 0, ref v, 0); return v != 0; }
             public static void SetAnim(bool on) { SpiSet(0x1043, 0, (IntPtr)(on ? 1 : 0), 2); }
             public static void Down(uint f) { mouse_event(f, 0, 0, 0, UIntPtr.Zero); }
@@ -266,6 +273,83 @@ jobs:
             Start-Sleep -Seconds 1
             Write-Host 'Cover areas behave as designed.'
 
+            # 4b. When the displays change, a cover may no longer hide the right part: everything is veiled instead.
+            $small = $null
+            try { Set-DisplayResolution -Width 1920 -Height 1080 -Force -ErrorAction Stop; $small = 1280, 720 } catch { Write-Host "Skipping the display change test: $_" }
+            if ($small) {
+              Start-Sleep -Seconds 2
+              Start-Process $exe -ArgumentList '--cover' -Wait
+              Start-Sleep -Seconds 2
+              [Input]::SetCursorPos(300, 200) | Out-Null; Start-Sleep -Milliseconds 200; [Input]::Down($LEFTDOWN)
+              foreach ($i in 1..20) { [Input]::SetCursorPos(300 + 20 * $i, 200 + 15 * $i) | Out-Null; Start-Sleep -Milliseconds 25 }
+              [Input]::Down($LEFTUP)
+              Start-Sleep -Seconds 2
+              if (-not (CoverRect)) { throw 'No cover appeared before the display change' }
+              Set-DisplayResolution -Width $small[0] -Height $small[1] -Force
+              Start-Sleep -Seconds 4
+              $veiled = Exists 'ScreenVeil.Veil'; $left = CoverRect
+              Shot 'debug-2e-display-change'
+              Set-DisplayResolution -Width 1920 -Height 1080 -Force
+              Start-Sleep -Seconds 3
+              if (-not $veiled) { throw 'The screen was not veiled after the displays changed under a cover' }
+              if ($left) { throw 'The misplaced cover stayed after the displays changed' }
+              if (-not (Exists 'ScreenVeil.Veil')) { throw 'The veil disappeared when the resolution changed back' }
+              Start-Process $exe -ArgumentList '--toggle' -Wait
+              Start-Sleep -Seconds 2
+              if (Exists 'ScreenVeil.Veil') { throw 'The veil did not lift after the display change' }
+              Write-Host 'A display change under a cover veils the whole screen.'
+            }
+
+            # 4c. The tray menu adds a second cover, and the shortcut removes both.
+            function DragArea($x1, $y1, $x2, $y2) {
+              [Input]::SetCursorPos($x1, $y1) | Out-Null; Start-Sleep -Milliseconds 200; [Input]::Down($LEFTDOWN)
+              foreach ($i in 1..20) { [Input]::SetCursorPos($x1 + ($x2 - $x1) * $i / 20, $y1 + ($y2 - $y1) * $i / 20) | Out-Null; Start-Sleep -Milliseconds 25 }
+              [Input]::Down($LEFTUP); Start-Sleep -Seconds 2
+            }
+            Start-Process $exe -ArgumentList '--cover' -Wait
+            Start-Sleep -Seconds 2
+            DragArea 100 100 400 300
+            # WM_TRAY with WM_CONTEXTMENU is what a right-click on the tray icon sends; C picks "Cover another part…".
+            [Input]::PostMessage((Find 'ScreenVeil.Controller.5B8E2C1A'), 0x8001, [IntPtr]::Zero, [IntPtr]0x7B) | Out-Null
+            Start-Sleep -Seconds 1
+            [System.Windows.Forms.SendKeys]::SendWait('c')
+            Start-Sleep -Seconds 2
+            DragArea 500 100 800 300
+            Shot 'debug-4c-two-covers'
+            $count = [Input]::Count('ScreenVeil.Cover')
+            if ($count -ne 2) { throw "Expected 2 covers, found $count" }
+            Start-Process $exe -ArgumentList '--cover' -Wait
+            Start-Sleep -Seconds 2
+            $count = [Input]::Count('ScreenVeil.Cover')
+            if ($count -ne 0) { throw "The shortcut left $count cover(s)" }
+            Write-Host 'Two covers at once, removed together.'
+
+            # 4d. Clicking a window covers it, and the cover follows it until it is closed.
+            $form = "Add-Type -A System.Windows.Forms; `$f = New-Object Windows.Forms.Form; `$f.Text = 'CoverMe'; `$f.StartPosition = 'Manual'; `$f.Left = 200; `$f.Top = 200; `$f.Width = 600; `$f.Height = 400; `$f.Add_Shown({ `$f.Activate() }); [Windows.Forms.Application]::Run(`$f)"
+            $owner = Start-Process powershell -PassThru -WindowStyle Hidden -ArgumentList '-NoProfile', '-Command', $form
+            $window = [IntPtr]::Zero
+            foreach ($i in 1..50) { Start-Sleep -Milliseconds 300; $window = [Input]::FindWindow([NullString]::Value, 'CoverMe'); if ($window -ne [IntPtr]::Zero) { break } }
+            if ($window -eq [IntPtr]::Zero) { throw 'The test window did not open' }
+            # Starting PowerShell hidden (no console) hides its first window too, so show it.
+            [Input]::ShowWindow($window, 5) | Out-Null
+            Start-Sleep -Seconds 1
+            function MustCover([string]$when) { $c = CoverRect; $f = [Input]::Frame($window); if ($c -ne $f) { throw "${when}: the cover is at '$c' but the window is at '$f'" }; Write-Host "${when}: the cover is on the window ($c)." }
+            Start-Process $exe -ArgumentList '--cover' -Wait
+            Start-Sleep -Seconds 2
+            [Input]::SetCursorPos(500, 400) | Out-Null; Start-Sleep -Milliseconds 200; [Input]::Down($LEFTDOWN); [Input]::Down($LEFTUP)
+            Start-Sleep -Seconds 2
+            MustCover 'After a click'
+            [Input]::MoveWindow($window, 600, 250, 900, 600, $true) | Out-Null; Start-Sleep -Milliseconds 500
+            MustCover 'After moving and resizing'
+            Shot 'debug-4d-window-cover'
+            [Input]::ShowWindow($window, 6) | Out-Null; Start-Sleep -Seconds 1
+            if ([Input]::IsWindowVisible((Find 'ScreenVeil.Cover'))) { throw 'The cover stayed on screen while its window was minimized' }
+            [Input]::ShowWindow($window, 9) | Out-Null; Start-Sleep -Seconds 1
+            MustCover 'After restoring'
+            Stop-Process -Id $owner.Id -Force; Start-Sleep -Seconds 2
+            if (Exists 'ScreenVeil.Cover') { throw 'The cover stayed after its window was closed' }
+            Write-Host 'A cover on a window follows it and goes away with it.'
+
             # 5. While veiled, Windows' switchers must not show what's behind the veil.
             # Baseline: without the veil, Win+Tab does open Task View on this machine.
             WinTab; Start-Sleep -Seconds 2
@@ -338,7 +422,8 @@ jobs:
   release:
     name: Publish GitHub release
     needs: build
-    if: startsWith(github.ref, 'refs/tags/v')
+    # The public repository publishes its releases by hand, with fixed file names.
+    if: startsWith(github.ref, 'refs/tags/v') && github.repository == 'SalmaGz/ScreenVeil'
     runs-on: ubuntu-latest
     permissions:
       contents: write

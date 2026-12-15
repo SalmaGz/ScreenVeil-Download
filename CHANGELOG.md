@@ -2,6 +2,21 @@
 
 All notable changes to ScreenVeil are documented here. Versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.3.0] - 2026-12-15
+
+Covers grow up: cover several parts at once, or a window wherever it goes. ScreenVeil is also open source now. Thanks to Yacine (Yasine8710) for the cover features and the display-change fix.
+
+### Added
+- **Cover several parts of the screen at once.** Once something is covered, use **+ Cover another** (Home or Cover areas) or **Cover another part…** in the tray menu. **Ctrl + Alt + B** still removes every cover at once, and is still the only way to remove them.
+- **Covers that follow a window.** After pressing **Ctrl + Alt + B**, click a window instead of dragging. Its cover moves and resizes with it, hides while it's minimized, and goes away (with a notification) when the window is closed. The cover sits just above that window, so any window you bring in front stays visible, and it stays on even when the taskbar peeks at the covered window. It covers that one window (not the app's menus or pop-ups), follows a split second behind a fast drag, and is always a blur.
+
+### Fixed
+- **A cover could stop hiding its content when the displays changed.** Changing the resolution or scaling, or plugging in a monitor, moves your windows but not the cover. ScreenVeil now veils every display, removes the cover and tells you why; cover the area again once you unveil.
+- **Choosing an area closed by itself** when started from the dashboard or the tray menu, because the dashboard minimizing itself looked like switching apps.
+
+### Changed
+- **ScreenVeil is open source** under GPL-3.0-or-later. The name and logo aren't part of the licence.
+
 ## [0.2.2] - 2026-11-27
 
 ### Added

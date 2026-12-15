@@ -6,23 +6,29 @@
 //!   cover appears) or the matching part of the laptop's wallpaper.
 //! * For privacy a cover is locked: it can't be moved, resized, clicked away or closed. Only the
 //!   cover shortcut (Ctrl+Alt+B by default) removes it, and the next press chooses a new area.
+//! * A cover can also follow a window: it moves, resizes, hides and comes back with it, and goes
+//!   away when the window is closed.
 //! * Covers are ordinary windows for screen capture, so screenshots and screen shares show the
 //!   cover too.
 //!
-//! Choosing an area uses a dimmed full-screen layer where the user drags a rectangle.
+//! Choosing an area uses a dimmed full-screen layer where the user drags a rectangle, or clicks a
+//! window to cover that window.
 //!
 //! Borrow discipline (same as the veil): the thread-local state is never borrowed across a Win32
 //! call that can synchronously send messages to these windows (create, show, destroy).
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
+use std::mem::size_of;
 use std::ptr::{null, null_mut};
+use std::time::{Duration, Instant};
 
 use screenveil_core::imaging::{box_blur, downscale, BlurProfile};
 use screenveil_core::{BlurLevel, CoverArea, CoverLook, PrivacyScene, Rgba, SceneStyle};
 use tiny_skia::{FilterQuality, Pixmap, PixmapPaint, Transform};
 use uuid::Uuid;
 use windows_sys::Win32::Foundation::*;
+use windows_sys::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_EXCLUDED_FROM_PEEK};
 use windows_sys::Win32::Graphics::Gdi::*;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture, SetFocus, VK_ESCAPE};
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
@@ -30,10 +36,33 @@ use windows_sys::Win32::UI::WindowsAndMessaging::*;
 use crate::render;
 use crate::win::capture::{self, CapturedPixels};
 use crate::win::monitors::{self, MonitorInfo, PixelRect};
-use crate::win::{self as w, hwnd, wide, Hwnd};
+use crate::win::{self as w, hwnd, wide, window, Hwnd};
 
 /// Posted to the controller when the user finishes (or cancels) choosing an area.
 pub const WM_APP_COVER_SELECTED: u32 = WM_APP + 20;
+/// Posted to the controller when a window that a cover follows was closed.
+pub const WM_APP_COVERED_WINDOW_CLOSED: u32 = WM_APP + 21;
+
+const TIMER_FOLLOW: usize = 1;
+/// How often a cover checks where its window is. Checking works for every window; Windows doesn't
+/// report the moves of apps running as administrator.
+const FOLLOW_MS: u32 = 15;
+/// Moving the mouse less than this while pressing it is a click, not a drag.
+const CLICK_SIZE: i32 = 6;
+/// Posted to the selection layer to take the focus back.
+const WM_APP_TAKE_FOCUS: u32 = WM_APP + 23;
+/// Just after the selection layer opens, losing the focus isn't the user switching apps: the
+/// dashboard minimizing itself or the tray menu closing hands it to another window. The layer
+/// takes it back instead of cancelling.
+const FOCUS_GRACE: Duration = Duration::from_millis(1500);
+
+/// What the user chose to cover.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Choice {
+    pub rect: PixelRect,
+    /// Set when the cover should follow this window.
+    pub window: Option<Hwnd>,
+}
 
 /// How blur covers look: the strength and tint of the user's blur scene.
 #[derive(Debug, Clone, PartialEq)]
@@ -77,12 +106,13 @@ struct Selection {
     current: (i32, i32),
     scale: f32,
     was_active: bool,
+    started: Instant,
 }
 
 thread_local! {
     static COVERS: RefCell<HashMap<Hwnd, Cover>> = RefCell::new(HashMap::new());
     static SELECTION: RefCell<Option<(Hwnd, Selection)>> = const { RefCell::new(None) };
-    static RESULT: RefCell<Option<PixelRect>> = const { RefCell::new(None) };
+    static RESULT: RefCell<Option<Choice>> = const { RefCell::new(None) };
     static TARGET: Cell<Hwnd> = const { Cell::new(0) };
 }
 
@@ -147,9 +177,13 @@ fn create(area: CoverArea, bgra: Vec<u8>, image_w: i32, image_h: i32) {
     let r = rect_of(&area);
     let class = class();
     let title = wide("ScreenVeil cover");
+    let follows = area.window;
+    // A cover over an area stays on top of everything. One that follows a window stays just above
+    // that window instead (see keep_above), so it isn't created always-on-top.
+    let topmost = if follows.is_some() { 0 } else { WS_EX_TOPMOST };
     let handle = unsafe {
         CreateWindowExW(
-            WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+            topmost | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
             class.as_ptr(),
             title.as_ptr(),
             WS_POPUP,
@@ -170,7 +204,78 @@ fn create(area: CoverArea, bgra: Vec<u8>, image_w: i32, image_h: i32) {
     crate::log::info(&format!("Cover shown: {}x{} at {},{} ({:?}).", r.width, r.height, r.x, r.y, area.look));
     COVERS.with(|c| c.borrow_mut().insert(handle, Cover { area, bgra, image_w, image_h }));
     unsafe {
-        SetWindowPos(hwnd(handle), HWND_TOPMOST, r.x, r.y, r.width, r.height, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+        // Hovering a taskbar button "peeks" at that window by hiding every other one. The cover
+        // stays, or peeking at the covered window would show what it hides.
+        let stay: BOOL = 1;
+        DwmSetWindowAttribute(hwnd(handle), DWMWA_EXCLUDED_FROM_PEEK as _, &stay as *const BOOL as *const _, size_of::<BOOL>() as u32);
+        SetWindowPos(hwnd(handle), if follows.is_some() { HWND_TOP } else { HWND_TOPMOST }, r.x, r.y, r.width, r.height, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+    }
+    if let Some(target) = follows {
+        keep_above(handle, target);
+        w::set_timer(handle, TIMER_FOLLOW, FOLLOW_MS);
+    }
+}
+
+/// Puts a cover that follows `target` just above it in the z-order. Windows you bring in front of
+/// the covered window then stay in front of its cover too, and an always-on-top window is still
+/// covered.
+fn keep_above(cover: Hwnd, target: Hwnd) {
+    let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE;
+    let target_on_top = window::is_topmost(target);
+    unsafe {
+        // The veil guard raises covers over a switcher it closed; drop back into the window's band.
+        if window::is_topmost(cover) != target_on_top {
+            SetWindowPos(hwnd(cover), if target_on_top { HWND_TOPMOST } else { HWND_NOTOPMOST }, 0, 0, 0, 0, flags);
+        }
+        let above = GetWindow(hwnd(target), GW_HWNDPREV);
+        if above == hwnd(cover) {
+            return;
+        }
+        // Directly above the window, or at the top of its band when nothing in that band is above it.
+        let after = if above.is_null() || window::is_topmost(above as Hwnd) != target_on_top {
+            if target_on_top { HWND_TOPMOST } else { HWND_TOP }
+        } else {
+            above
+        };
+        SetWindowPos(hwnd(cover), after, 0, 0, 0, 0, flags);
+    }
+}
+
+/// Keeps a cover exactly over the window it follows.
+fn follow(cover: Hwnd) {
+    let Some((target, old)) = COVERS.with(|c| c.borrow().get(&cover).and_then(|c| Some((c.area.window?, rect_of(&c.area))))) else { return };
+    if !w::is_window(target) {
+        w::kill_timer(cover, TIMER_FOLLOW);
+        w::post(TARGET.with(|t| t.get()), WM_APP_COVERED_WINDOW_CLOSED, 0, 0);
+        return;
+    }
+    let shown = unsafe { IsWindowVisible(hwnd(cover)) } != 0;
+    let Some(now) = window::visible_frame(target) else {
+        if shown {
+            unsafe {
+                ShowWindow(hwnd(cover), SW_HIDE);
+            }
+        }
+        return;
+    };
+    if !shown || now != old {
+        // The window only accepts the position that is written here (see WM_WINDOWPOSCHANGING).
+        COVERS.with(|c| {
+            if let Some(c) = c.borrow_mut().get_mut(&cover) {
+                (c.area.x, c.area.y, c.area.width, c.area.height) = (now.x, now.y, now.width, now.height);
+            }
+        });
+        unsafe {
+            SetWindowPos(hwnd(cover), null_mut(), now.x, now.y, now.width, now.height, SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_NOZORDER);
+            if (now.width, now.height) != (old.width, old.height) {
+                InvalidateRect(hwnd(cover), null(), 0);
+            }
+        }
+    }
+    // Stay below the veil while it's up: it is always on top, so only an always-on-top window's
+    // cover could rise above it.
+    if !(crate::overlay::is_veiled() && window::is_topmost(target)) {
+        keep_above(cover, target);
     }
 }
 
@@ -319,6 +424,10 @@ unsafe extern "system" fn cover_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             0
         }
         WM_ERASEBKGND => 1,
+        WM_TIMER if wp == TIMER_FOLLOW => {
+            follow(key);
+            0
+        }
         // Clicking a cover never takes the keyboard away from the app being used.
         WM_MOUSEACTIVATE => MA_NOACTIVATE as LRESULT,
         WM_SETCURSOR => {
@@ -339,6 +448,11 @@ unsafe extern "system" fn cover_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             0
         }
         WM_SYSCOMMAND => 0,
+        // Changing only the display scaling moves windows too, without always sending WM_DISPLAYCHANGE.
+        WM_DPICHANGED => {
+            w::post(TARGET.with(|t| t.get()), WM_DISPLAYCHANGE, 0, 0);
+            0
+        }
         // Only the cover shortcut removes a cover.
         WM_CLOSE => 0,
         WM_DESTROY => {
@@ -371,8 +485,8 @@ pub fn cancel_selection() {
     }
 }
 
-/// The area the user chose, or `None` if they cancelled.
-pub fn take_selection() -> Option<PixelRect> {
+/// What the user chose, or `None` if they cancelled.
+pub fn take_selection() -> Option<Choice> {
     RESULT.with(|r| r.borrow_mut().take())
 }
 
@@ -414,7 +528,7 @@ pub fn start_selection() -> bool {
     }
     crate::log::info("Choosing an area to cover.");
     RESULT.with(|r| r.borrow_mut().take());
-    SELECTION.with(|s| *s.borrow_mut() = Some((handle, Selection { origin: (vx, vy), anchor: None, current: (0, 0), scale, was_active: false })));
+    SELECTION.with(|s| *s.borrow_mut() = Some((handle, Selection { origin: (vx, vy), anchor: None, current: (0, 0), scale, was_active: false, started: Instant::now() })));
     unsafe {
         SetLayeredWindowAttributes(hwnd(handle), KEY, 150, LWA_ALPHA | LWA_COLORKEY);
         SetWindowPos(hwnd(handle), HWND_TOPMOST, vx, vy, vw, vh, SWP_SHOWWINDOW);
@@ -424,9 +538,9 @@ pub fn start_selection() -> bool {
     true
 }
 
-fn finish_selection(h: Hwnd, result: Option<PixelRect>) {
+fn finish_selection(h: Hwnd, result: Option<Choice>) {
     match result {
-        Some(r) => crate::log::info(&format!("Area chosen: {}x{} at {},{}.", r.width, r.height, r.x, r.y)),
+        Some(Choice { rect: r, window }) => crate::log::info(&format!("{} chosen: {}x{} at {},{}.", if window.is_some() { "Window" } else { "Area" }, r.width, r.height, r.x, r.y)),
         None => crate::log::info("Choosing an area was cancelled."),
     }
     RESULT.with(|r| *r.borrow_mut() = result);
@@ -435,6 +549,24 @@ fn finish_selection(h: Hwnd, result: Option<PixelRect>) {
         DestroyWindow(hwnd(h));
     }
     w::post(TARGET.with(|t| t.get()), WM_APP_COVER_SELECTED, 0, 0);
+}
+
+/// What to do when the selection layer stops being the active window.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FocusLost {
+    Ignore,
+    TakeBack,
+    Cancel,
+}
+
+fn focus_lost(was_active: bool, dragging: bool, open_for: Duration) -> FocusLost {
+    if !was_active {
+        FocusLost::Ignore
+    } else if !dragging && open_for < FOCUS_GRACE {
+        FocusLost::TakeBack
+    } else {
+        FocusLost::Cancel
+    }
 }
 
 fn normalized(a: (i32, i32), b: (i32, i32)) -> (i32, i32, i32, i32) {
@@ -472,7 +604,7 @@ unsafe fn paint_selection(h: HWND, dc: HDC) {
     FillRect(memory, &full, dim);
     DeleteObject(dim);
 
-    let (text, tw, th) = pill("Drag over the part of the screen you want to cover   ·   Esc to cancel", scale);
+    let (text, tw, th) = pill("Drag over the part of the screen you want to cover   ·   Click a window to cover it wherever it goes   ·   Esc to cancel", scale);
     stretch_bgra(memory, ((cw - tw) / 2, (40.0 * scale) as i32, tw, th), &text, tw, th);
 
     if let Some(anchor) = anchor {
@@ -556,11 +688,16 @@ unsafe extern "system" fn select_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
                 let anchor = sel.anchor.take()?;
                 let (l, t, r, b) = normalized(anchor, point);
                 let min = CoverArea::MIN_SIZE;
-                ((r - l) >= min && (b - t) >= min).then(|| PixelRect { x: l + sel.origin.0, y: t + sel.origin.1, width: r - l, height: b - t })
+                let (x, y) = (l + sel.origin.0, t + sel.origin.1);
+                if (r - l) < CLICK_SIZE && (b - t) < CLICK_SIZE {
+                    let clicked = window::at(x, y)?;
+                    return Some(Choice { rect: window::visible_frame(clicked)?, window: Some(clicked) });
+                }
+                ((r - l) >= min && (b - t) >= min).then_some(Choice { rect: PixelRect { x, y, width: r - l, height: b - t }, window: None })
             });
             match chosen {
-                Some(rect) => finish_selection(key, Some(rect)),
-                // Too small (or just a click): let the user try again.
+                Some(choice) => finish_selection(key, Some(choice)),
+                // Too small, or a click on the desktop: let the user try again.
                 None => {
                     InvalidateRect(h, null(), 0);
                 }
@@ -577,20 +714,31 @@ unsafe extern "system" fn select_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
         }
         WM_ACTIVATE => {
             let active = (wp & 0xFFFF) != 0;
-            let cancel = SELECTION.with(|s| {
-                let Ok(mut s) = s.try_borrow_mut() else { return false };
-                let Some((_, sel)) = s.as_mut() else { return false };
+            let lost = SELECTION.with(|s| {
+                let Ok(mut s) = s.try_borrow_mut() else { return FocusLost::Ignore };
+                let Some((_, sel)) = s.as_mut() else { return FocusLost::Ignore };
                 if active {
                     sel.was_active = true;
-                    false
+                    FocusLost::Ignore
                 } else {
-                    // Switching to another app (Alt+Tab, Win key) cancels the selection.
-                    sel.was_active
+                    focus_lost(sel.was_active, sel.anchor.is_some(), sel.started.elapsed())
                 }
             });
-            if cancel {
-                finish_selection(key, None);
+            match lost {
+                FocusLost::Ignore => {}
+                FocusLost::TakeBack => {
+                    crate::log::info("Choosing an area lost the focus as it opened; taking it back.");
+                    PostMessageW(h, WM_APP_TAKE_FOCUS, 0, 0);
+                }
+                // Switching to another app (Alt+Tab, Win key) cancels the selection.
+                FocusLost::Cancel => finish_selection(key, None),
             }
+            0
+        }
+        WM_APP_TAKE_FOCUS => {
+            SetWindowPos(h, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
+            SetForegroundWindow(h);
+            SetFocus(h);
             0
         }
         WM_CLOSE => {
@@ -604,6 +752,17 @@ unsafe extern "system" fn select_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn losing_the_focus_as_the_chooser_opens_does_not_cancel_it() {
+        // The dashboard minimizing itself or the tray menu closing.
+        assert_eq!(focus_lost(true, false, Duration::from_millis(200)), FocusLost::TakeBack);
+        // Alt+Tab or the Win key once the chooser is open.
+        assert_eq!(focus_lost(true, false, Duration::from_secs(3)), FocusLost::Cancel);
+        assert_eq!(focus_lost(true, true, Duration::from_millis(200)), FocusLost::Cancel);
+        // Never active yet: nothing to take back.
+        assert_eq!(focus_lost(false, false, Duration::from_millis(200)), FocusLost::Ignore);
+    }
 
     #[test]
     fn selection_rectangles_work_in_any_drag_direction() {

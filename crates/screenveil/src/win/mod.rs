@@ -10,6 +10,7 @@ pub mod package;
 pub mod quiet;
 pub mod system;
 pub mod tray;
+pub mod window;
 
 use std::cell::Cell;
 use std::ffi::OsStr;

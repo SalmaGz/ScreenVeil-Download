@@ -312,6 +312,12 @@ fn close_switcher(mode: GuardMode) {
         if window.is_null() {
             break;
         }
+        // A cover that follows an ordinary window sits just above it, not on top of everything:
+        // raising it would flash it over every other window (the taskbar's previews count as a
+        // switcher here).
+        if mode == GuardMode::Cover && unsafe { GetWindowLongPtrW(window, GWL_EXSTYLE) } as u32 & WS_EX_TOPMOST == 0 {
+            continue;
+        }
         if first.is_null() {
             first = window;
         }

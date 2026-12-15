@@ -139,7 +139,7 @@ pub fn home(d: &mut Dashboard, ui: &mut egui::Ui, c: &mut Controller) {
             ui.vertical(|ui| {
                 ui.set_width((ui.available_width() - 300.0).max(220.0));
                 section_title(ui, "Cover areas");
-                let status = if c.cover.is_some() {
+                let status = if !c.covers.is_empty() {
                     format!("Part of your screen is covered. Press {} to uncover it.", cover_shortcut_text(c))
                 } else {
                     "Hide just part of the screen and keep working with the rest.".to_string()
@@ -150,7 +150,7 @@ pub fn home(d: &mut Dashboard, ui: &mut egui::Ui, c: &mut Controller) {
                 if widgets::secondary_button(ui, &p, "More").clicked() {
                     d.page = Page::Covers;
                 }
-                if c.cover.is_none() && widgets::primary_button(ui, &p, "+ Cover an area").clicked() {
+                if widgets::primary_button(ui, &p, if c.covers.is_empty() { "+ Cover an area" } else { "+ Cover another" }).clicked() {
                     begin_cover_selection(ui, c);
                 }
             });
@@ -343,16 +343,16 @@ pub fn covers(d: &mut Dashboard, ui: &mut egui::Ui, c: &mut Controller) {
         ui.horizontal(|ui| {
             ui.vertical(|ui| {
                 ui.set_width((ui.available_width() - 260.0).max(220.0));
-                if c.cover.is_some() {
-                    ui.label(RichText::new("Part of your screen is covered").size(16.0).family(semibold()));
-                    muted(ui, &p, &format!("Press {shortcut} to uncover it. Nothing else can remove it, not even a click."));
+                if !c.covers.is_empty() {
+                    ui.label(RichText::new(if c.covers.len() == 1 { "Part of your screen is covered".to_string() } else { format!("{} parts of your screen are covered", c.covers.len()) }).size(16.0).family(semibold()));
+                    muted(ui, &p, &format!("Press {shortcut} to uncover everything. Nothing else can remove a cover, not even a click. You can also cover another part."));
                 } else {
                     ui.label(RichText::new("Nothing is covered").size(16.0).family(semibold()));
                     muted(ui, &p, &format!("Press {shortcut} (or click the button), then drag over the part of the screen you want to hide: any place, any size, on any monitor."));
                 }
             });
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if c.cover.is_none() && widgets::primary_button(ui, &p, "+ Cover an area").clicked() {
+                if widgets::primary_button(ui, &p, if c.covers.is_empty() { "+ Cover an area" } else { "+ Cover another" }).clicked() {
                     begin_cover_selection(ui, c);
                 }
             });
@@ -367,7 +367,7 @@ pub fn covers(d: &mut Dashboard, ui: &mut egui::Ui, c: &mut Controller) {
     ui.add_space(6.0);
     card(ui, &p, |ui| {
         ui.label(RichText::new("Look of new covers").size(15.0).family(semibold()));
-        muted(ui, &p, "Blur shows a soft, unreadable version of what's underneath. Laptop wallpaper shows that part of your wallpaper, so it looks like empty desktop.");
+        muted(ui, &p, "Blur shows a soft, unreadable version of what's underneath. Laptop wallpaper shows that part of your wallpaper, so it looks like empty desktop. A cover that follows a window is always a blur.");
         ui.horizontal(|ui| {
             for look in CoverLook::ALL {
                 ui.selectable_value(&mut c.settings.cover_look, look, look.label());
@@ -379,8 +379,10 @@ pub fn covers(d: &mut Dashboard, ui: &mut egui::Ui, c: &mut Controller) {
     card(ui, &p, |ui| {
         section_title(ui, "How it works");
         muted(ui, &p, &format!("• Press {shortcut} and drag over the part you want hidden. Esc cancels."));
-        muted(ui, &p, "• The cover is locked in place: it can't be moved, resized, clicked or closed, so nobody else can lift it either.");
-        muted(ui, &p, &format!("• Press {shortcut} again to uncover. The next press lets you choose a new part; old covers never come back."));
+        muted(ui, &p, "• The cover is locked: it can't be moved, resized, clicked or closed, so nobody else can lift it either.");
+        muted(ui, &p, "• Click a window instead of dragging to cover that window. The cover moves, resizes and minimizes with it.");
+        muted(ui, &p, "• Need more than one? Use “+ Cover another” here, or the tray menu.");
+        muted(ui, &p, &format!("• Press {shortcut} again to uncover everything. The next press lets you choose a new part; old covers never come back."));
         muted(ui, &p, "• Covers never take your keyboard, so keep typing in the app you're using.");
         muted(ui, &p, "• Covers show in screenshots and full-screen shares too. Sharing a single app window bypasses them, just like the full veil.");
     });
@@ -522,7 +524,7 @@ pub fn shortcuts(d: &mut Dashboard, ui: &mut egui::Ui, c: &mut Controller) {
         (HotkeyAction::Panic, "Shows your panic scene instantly, with no animation."),
         (HotkeyAction::NextScene, "Switches to the next scene, even while veiled."),
         (HotkeyAction::Unveil, "Optional. Only lifts the veil, never shows it."),
-        (HotkeyAction::Covers, "Covers a part of the screen you choose. Press again to uncover; this is the only way to remove a cover."),
+        (HotkeyAction::Covers, "Covers a part of the screen you choose. Press again to remove every cover; this is the only way to remove them."),
     ];
     card(ui, &p, |ui| {
         for (i, (action, description)) in rows.iter().enumerate() {

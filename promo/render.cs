@@ -356,7 +356,12 @@ static class Desktop
 
     static void DrawWindows(Graphics g)
     {
-        // Chat.
+        DrawChat(g);
+        DrawMail(g);
+    }
+
+    public static void DrawChat(Graphics g)
+    {
         var c = Chat;
         Window(g, c, "Messages  -  Maya");
         float y = c.Y + 80, x = c.X + 26, w = c.Width - 52;
@@ -371,8 +376,10 @@ static class Desktop
         Bubble(g, x, y, w, "Perfect, see you there", true);
         G.FillRR(g, new RectangleF(c.X + 22, c.Bottom - 70, c.Width - 44, 48), 24, Color.FromArgb(255, 0xF5, 0xF1, 0xFA));
         G.Text(g, "Type a message", G.Regular, 18, c.X + 46, c.Bottom - 46, Color.FromArgb(255, 150, 140, 170), -1, 1);
+    }
 
-        // Mail.
+    public static void DrawMail(Graphics g)
+    {
         var m = Mail;
         Window(g, m, "Inbox  -  4 unread");
         string[,] rows = {
@@ -650,7 +657,25 @@ class Renderer
         if (alpha <= 0.001) return;
         var sr = ScreenRect(t);
         ComposeScreen(t);
+        Laptop(g, sr, alpha);
 
+        // Headline and caption change with each part.
+        Headline(g, t, alpha, 12.3, 21.3, "Instant privacy", "Ctrl + Alt + H veils every display in a blink");
+        Headline(g, t, alpha, 21.5, 28.3, "Disguise mode", "Shows your own wallpaper, like an empty desktop");
+        Headline(g, t, alpha, 28.5, 36.3, "Cover any part", "Drag over a chat or an email, keep working on the rest");
+        Headline(g, t, alpha, 36.5, 42.4, "Locked in place", "Only your shortcut can lift a cover");
+
+        // Floating keys.
+        float kx = sr.X + sr.Width / 2, ky = sr.Y + sr.Height / 2;
+        Keys(g, t, alpha, new[] { "Ctrl", "Alt", "H" }, new[] { 12.88, 13.82, 14.58 }, 15.55, 14.75, kx, ky);
+        Keys(g, t, alpha, new[] { "Ctrl", "Alt", "H" }, new[] { 17.76, 17.76, 17.76 }, 18.75, 18.05, kx, ky);
+        Keys(g, t, alpha, new[] { "Ctrl", "Alt", "B" }, new[] { 30.2, 30.2, 30.2 }, 30.95, 30.45, kx, sr.Y + sr.Height * 0.2f);
+        Keys(g, t, alpha, new[] { "Ctrl", "Alt", "B" }, new[] { 39.3, 39.3, 39.3 }, 40.5, 39.75, kx, ky);
+    }
+
+    /// <summary>The laptop around `screen`, whose display sits at `sr`.</summary>
+    void Laptop(Graphics g, RectangleF sr, double alpha)
+    {
         // Laptop body.
         float bez = sr.Width * 0.018f;
         var lid = new RectangleF(sr.X - bez, sr.Y - bez, sr.Width + bez * 2, sr.Height + bez * 2);
@@ -675,19 +700,6 @@ class Renderer
             g.InterpolationMode = im;
             g.Clip = old;
         }
-
-        // Headline and caption change with each part.
-        Headline(g, t, alpha, 12.3, 21.3, "Instant privacy", "Ctrl + Alt + H veils every display in a blink");
-        Headline(g, t, alpha, 21.5, 28.3, "Disguise mode", "Shows your own wallpaper, like an empty desktop");
-        Headline(g, t, alpha, 28.5, 36.3, "Cover any part", "Drag over a chat or an email, keep working on the rest");
-        Headline(g, t, alpha, 36.5, 42.4, "Locked in place", "Only your shortcut can lift a cover");
-
-        // Floating keys.
-        float kx = sr.X + sr.Width / 2, ky = sr.Y + sr.Height / 2;
-        Keys(g, t, alpha, new[] { "Ctrl", "Alt", "H" }, new[] { 12.88, 13.82, 14.58 }, 15.55, 14.75, kx, ky);
-        Keys(g, t, alpha, new[] { "Ctrl", "Alt", "H" }, new[] { 17.76, 17.76, 17.76 }, 18.75, 18.05, kx, ky);
-        Keys(g, t, alpha, new[] { "Ctrl", "Alt", "B" }, new[] { 30.2, 30.2, 30.2 }, 30.95, 30.45, kx, sr.Y + sr.Height * 0.2f);
-        Keys(g, t, alpha, new[] { "Ctrl", "Alt", "B" }, new[] { 39.3, 39.3, 39.3 }, 40.5, 39.75, kx, ky);
     }
 
     void Headline(Graphics g, double t, double alpha, double a, double b, string title, string caption)
@@ -883,7 +895,9 @@ class Renderer
         }
     }
 
-    void Chooser(Graphics g, RectangleF sel, double a, bool dragging)
+    const string ChooserHint = "Drag over the part of the screen you want to cover   ·   Esc to cancel";
+
+    void Chooser(Graphics g, RectangleF sel, double a, bool dragging, string hint = ChooserHint)
     {
         var dimColor = Pal.A(Color.FromArgb(150, 0x2A, 0x1F, 0x45), a);
         using (var region = new Region(new RectangleF(0, 0, W, H)))
@@ -891,9 +905,10 @@ class Renderer
             if (dragging && sel.Width > 1) region.Exclude(sel);
             using (var b = new SolidBrush(dimColor)) g.FillRegion(b, region);
         }
-        var pill = new RectangleF(W / 2f - 520, 40, 1040, 60);
+        float pw = Math.Max(1040, G.TextWidth(hint, G.Regular, 24) + 80);
+        var pill = new RectangleF(W / 2f - pw / 2, 40, pw, 60);
         G.FillRR(g, pill, 30, Pal.A(Color.FromArgb(235, 0x2A, 0x1F, 0x45), a));
-        G.Text(g, "Drag over the part of the screen you want to cover   ·   Esc to cancel", G.Regular, 24, W / 2f, pill.Y + 30, Pal.A(Color.White, a), 0, 1);
+        G.Text(g, hint, G.Regular, 24, W / 2f, pill.Y + 30, Pal.A(Color.White, a), 0, 1);
         if (dragging && sel.Width > 2)
         {
             using (var pen = new Pen(Pal.A(Color.FromArgb(255, 0xF4, 0x9A, 0xC1), a), 4)) g.DrawRectangle(pen, sel.X - 2, sel.Y - 2, sel.Width + 4, sel.Height + 4);
@@ -932,6 +947,101 @@ class Renderer
             g.FillPath(Brushes.White, p);
             using (var pen = new Pen(Color.FromArgb(255, 30, 24, 40), 1.6f)) { pen.LineJoin = LineJoin.Round; g.DrawPath(pen, p); }
         }
+    }
+
+    // ------------------------------------------------------------------ window cover clip (README GIF)
+    // A short loop on its own: click a window, its cover follows it, and other windows stay in front.
+    public const double WindowDuration = 8.6;
+    static readonly PointF ChatMove = new PointF(1060, 30);
+
+    public Bitmap WindowFrame(double t)
+    {
+        using (var g = Graphics.FromImage(frame))
+        {
+            G.Quality(g);
+            PastelBackground(g, t + 20);
+            float s = 0.66f, w = W * s, h = H * s;
+            var sr = new RectangleF(W / 2f - w / 2, 520 - h / 2, w, h);
+            ComposeWindowScreen(t);
+            Laptop(g, sr, 1);
+            Headline(g, t, 1, -10, 100, "Cover a window", "Click a window: its cover follows it wherever it goes");
+            Keys(g, t, 1, new[] { "Ctrl", "Alt", "B" }, new[] { 0.55, 0.55, 0.55 }, 1.55, 0.8, sr.X + sr.Width / 2, sr.Y + sr.Height * 0.62f);
+        }
+        return frame;
+    }
+
+    void ComposeWindowScreen(double t)
+    {
+        using (var g = Graphics.FromImage(screen))
+        {
+            G.Quality(g);
+            g.CompositingMode = CompositingMode.SourceCopy;
+            g.DrawImageUnscaled(wallpaper, 0, 0);
+            g.CompositingMode = CompositingMode.SourceOver;
+            Desktop.DrawDoc(g, "", false);
+
+            // The mail comes to the front when it is clicked, in front of the covered chat.
+            double mailFront = E.OutCubic(E.P(t, 5.75, 5.95)) * (1 - E.InOutCubic(E.P(t, 7.55, 8.0)));
+            if (mailFront < 1) Desktop.DrawMail(g);
+
+            // The chat glides to the right, and its cover goes with it.
+            double move = E.InOutCubic(E.P(t, 3.3, 4.5)) * (1 - E.InOutCubic(E.P(t, 7.75, 8.45)));
+            float dx = (float)(ChatMove.X * move), dy = (float)(ChatMove.Y * move);
+            g.TranslateTransform(dx, dy);
+            Desktop.DrawChat(g);
+            g.ResetTransform();
+
+            double coverIn = E.OutCubic(E.P(t, 2.55, 3.0)), coverOut = E.InOutCubic(E.P(t, 7.75, 8.2));
+            if (coverIn > 0 && coverOut < 1)
+            {
+                var src = Desktop.Chat;
+                var cr = new RectangleF(src.X + dx, src.Y + dy, src.Width, src.Height);
+                float grow = (float)((1 - coverIn) * 0.04);
+                var dr = new RectangleF(cr.X - cr.Width * grow / 2, cr.Y - cr.Height * grow / 2, cr.Width * (1 + grow), cr.Height * (1 + grow));
+                double ca = coverIn * (1 - coverOut);
+                G.Image(g, blurred, dr, src, ca);
+                using (var br = new LinearGradientBrush(dr, Pal.A(Color.FromArgb(70, 0xE9, 0xA6, 0xCF), ca), Pal.A(Color.FromArgb(80, 0xB7, 0x9C, 0xF2), ca), 60f))
+                    g.FillRectangle(br, dr);
+                using (var pen = new Pen(Pal.A(Color.White, 0.55 * ca), 2)) g.DrawRectangle(pen, dr.X, dr.Y, dr.Width, dr.Height);
+                double flash = Math.Max(0, 1 - E.P(t, 2.55, 3.05));
+                if (flash > 0) using (var b = new SolidBrush(Pal.A(Color.White, 0.5 * flash))) g.FillRectangle(b, dr);
+            }
+
+            if (mailFront > 0)
+            {
+                using (var layer = new Bitmap(W, H, PixelFormat.Format32bppPArgb))
+                {
+                    using (var lg = Graphics.FromImage(layer)) { G.Quality(lg); Desktop.DrawMail(lg); }
+                    G.Image(g, layer, new RectangleF(0, 0, W, H), mailFront);
+                }
+            }
+            Desktop.Taskbar(g);
+
+            // Choosing: the dimmed layer with its hint, then a click on the chat.
+            double dim = E.Win(t, 1.3, 2.6, 0.25, 0.2);
+            if (dim > 0.01) Chooser(g, RectangleF.Empty, dim, false, "Drag over the part of the screen you want to cover   ·   Click a window to cover it wherever it goes   ·   Esc to cancel");
+
+            var far = new PointF(1010, 800);
+            var onChat = new PointF(Desktop.Chat.X + 330, Desktop.Chat.Y + 430);
+            var onMail = new PointF(Desktop.Mail.X + 170, Desktop.Mail.Y + 250);
+            PointF cursor;
+            if (t < 1.45) cursor = far;
+            else if (t < 2.4) cursor = LerpP(far, onChat, E.InOutCubic(E.P(t, 1.45, 2.3)));
+            else if (t < 4.9) cursor = LerpP(onChat, far, E.InOutCubic(E.P(t, 2.8, 3.4)));
+            else if (t < 7.6) cursor = LerpP(far, onMail, E.InOutCubic(E.P(t, 4.9, 5.6)));
+            else cursor = LerpP(onMail, far, E.InOutCubic(E.P(t, 7.6, 8.4)));
+            Ripple(g, t, 2.35, onChat);
+            Ripple(g, t, 5.7, onMail);
+            DrawCursor(g, cursor.X, cursor.Y, 1.7f);
+        }
+    }
+
+    void Ripple(Graphics g, double t, double at, PointF p)
+    {
+        double k = E.P(t, at, at + 0.5);
+        if (k <= 0 || k >= 1) return;
+        float r = (float)(14 + 46 * E.OutCubic(k));
+        using (var pen = new Pen(Pal.A(Pal.Pink, 0.9 * (1 - k)), 5)) g.DrawEllipse(pen, p.X - r, p.Y - r, r * 2, r * 2);
     }
 
     // ------------------------------------------------------------------ 4. features (41.6 - 49.8)
@@ -1130,7 +1240,38 @@ class Renderer
             Console.WriteLine("done in {0:0}s, ffmpeg exit {1}", clock.Elapsed.TotalSeconds, ff.ExitCode);
             return ff.ExitCode;
         }
-        Console.WriteLine("usage: render video <ffmpeg> <out.mp4> | render stills <dir> <t...>");
+        if (args.Length >= 3 && args[0] == "window")
+        {
+            // The window-cover loop for the README, at 30 fps.
+            var psi = new ProcessStartInfo(args[1], string.Format(CultureInfo.InvariantCulture,
+                "-y -hide_banner -loglevel warning -f rawvideo -pix_fmt bgra -s {0}x{1} -r 30 -i - -c:v libx264 -preset slow -crf 14 -tune animation -pix_fmt yuv420p \"{2}\"", W, H, args[2]));
+            psi.UseShellExecute = false;
+            psi.RedirectStandardInput = true;
+            Console.InputEncoding = new System.Text.UTF8Encoding(false);
+            var ff = Process.Start(psi);
+            var stdin = ff.StandardInput.BaseStream;
+            byte[] buffer = null;
+            int frames = (int)(WindowDuration * 30);
+            for (int f = 0; f < frames; f++)
+            {
+                buffer = Bytes(r.WindowFrame(f / 30.0), buffer);
+                stdin.Write(buffer, 0, buffer.Length);
+            }
+            stdin.Close();
+            ff.WaitForExit();
+            return ff.ExitCode;
+        }
+        if (args.Length >= 2 && args[0] == "windowstills")
+        {
+            Directory.CreateDirectory(args[1]);
+            for (int i = 2; i < args.Length; i++)
+            {
+                double t = double.Parse(args[i], CultureInfo.InvariantCulture);
+                using (var copy = new Bitmap(r.WindowFrame(t))) copy.Save(Path.Combine(args[1], string.Format(CultureInfo.InvariantCulture, "w{0:00.00}.png", t)), ImageFormat.Png);
+            }
+            return 0;
+        }
+        Console.WriteLine("usage: render video <ffmpeg> <out.mp4> | render stills <dir> <t...> | render window <ffmpeg> <out.mp4> | render windowstills <dir> <t...>");
         return 2;
     }
 }

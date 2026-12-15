@@ -16,9 +16,10 @@ use uuid::Uuid;
 use windows_sys::Win32::Foundation::*;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
-use crate::covers::{self, WM_APP_COVER_SELECTED};
+use crate::covers::{self, Choice, WM_APP_COVERED_WINDOW_CLOSED, WM_APP_COVER_SELECTED};
 use crate::overlay::{self, OverlayOptions};
 use crate::win::hotkeys::{HotkeyService, HotkeyStatus};
+use crate::win::monitors::{self, MonitorInfo};
 use crate::win::tray::{self, MenuItem, Tray, WM_TRAY};
 use crate::win::{self as w, auth, capture, keyhook, system, Hwnd};
 
@@ -60,6 +61,7 @@ enum Command {
     /// The cover shortcut: cover a fresh area, or remove the cover.
     CoverShortcut,
     CoverSelected,
+    CoveredWindowClosed,
     /// Exit, after confirming it's the owner if that protection is on.
     Exit,
     AuthResult { verified: bool, purpose: isize },
@@ -102,8 +104,12 @@ pub struct Controller {
     pub dashboard_window: Hwnd,
     /// Bumped whenever scenes change, so the dashboard can refresh previews and lists.
     pub revision: u64,
-    /// The part of the screen that is covered right now. Never saved: each cover is chosen fresh.
-    pub cover: Option<CoverArea>,
+    /// The parts of the screen that are covered right now. Never saved: each cover is chosen fresh.
+    pub covers: Vec<CoverArea>,
+    /// The displays as they were when the last cover was placed, to notice when it no longer fits them.
+    cover_displays: Vec<MonitorInfo>,
+    /// Veil every display until the next unveil, even if only the main one is normally veiled.
+    veil_every_display: bool,
 }
 
 thread_local! {
@@ -192,7 +198,9 @@ pub fn init(started_with_windows: bool) -> Result<(), String> {
         dashboard_open: false,
         dashboard_window: 0,
         revision: 0,
-        cover: None,
+        covers: Vec::new(),
+        cover_displays: Vec::new(),
+        veil_every_display: false,
     };
     controller.apply_hotkeys();
     controller.configure_auto_veil();
@@ -346,6 +354,10 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
             dispatch(Command::CoverSelected);
             0
         }
+        WM_APP_COVERED_WINDOW_CLOSED => {
+            dispatch(Command::CoveredWindowClosed);
+            0
+        }
         WM_APP_COVER => {
             dispatch(Command::CoverShortcut);
             0
@@ -414,6 +426,7 @@ impl Controller {
             Command::SetActiveScene(id) => self.set_active_scene(id),
             Command::AddCover => self.add_cover_area(),
             Command::CoverSelected => self.cover_selected(),
+            Command::CoveredWindowClosed => self.covered_window_closed(),
             Command::Exit => self.request_exit(),
             Command::AuthResult { verified, purpose } => self.auth_result(verified, purpose),
             Command::IdleTick => self.idle_tick(),
@@ -422,12 +435,7 @@ impl Controller {
                     self.veil(VeilTrigger::WindowsLock, None);
                 }
             }
-            Command::DisplaysChanged => {
-                if overlay::is_veiled() {
-                    overlay::rebuild(&self.overlay_options());
-                    self.veil_changed();
-                }
-            }
+            Command::DisplaysChanged => self.displays_changed(),
             Command::TaskbarCreated => {
                 TRAY.with(|t| {
                     if let Some(t) = t.borrow_mut().as_mut() {
@@ -510,13 +518,14 @@ impl Controller {
     // ---------------------------------------------------------------------------- cover areas
 
     /// The cover shortcut (Ctrl+Alt+B). With nothing covered it lets the user choose a fresh part of
-    /// the screen; with a cover showing it removes it. This is the only way to remove a cover: it
+    /// the screen; otherwise it removes every cover. This is the only way to remove covers: they
     /// can't be moved, clicked away or closed. Pressed while choosing, it cancels the choice.
     pub fn cover_shortcut(&mut self) {
         if covers::is_selecting() {
             covers::cancel_selection();
-        } else if self.cover.take().is_some() {
-            crate::log::info("Cover removed with the shortcut.");
+        } else if !self.covers.is_empty() {
+            self.covers.clear();
+            crate::log::info("Covers removed with the shortcut.");
             self.refresh_covers();
             self.update_tray();
             crate::app::request_repaint();
@@ -525,33 +534,72 @@ impl Controller {
         }
     }
 
-    /// Lets the user drag out the part of the screen to cover (tray menu, dashboard). Does nothing
-    /// while something is already covered, because only the shortcut removes a cover.
+    /// Lets the user drag out a part of the screen to cover, next to any existing covers (tray menu,
+    /// dashboard).
     pub fn add_cover_area(&mut self) {
-        if self.cover.is_some() {
-            return;
-        }
         if !covers::start_selection() {
             self.notify("Couldn't start choosing an area", "Something went wrong. Please try again.", true);
         }
     }
 
-    /// Makes the cover window match `self.cover`.
+    /// Makes the cover windows match `self.covers`.
     fn refresh_covers(&self) {
         let style = covers::BlurStyle::from_scenes(&self.scenes, self.settings.active_scene_id);
-        covers::sync(self.cover.as_slice(), &style);
+        covers::sync(&self.covers, &style);
         self.update_guard();
+    }
+
+    /// Windows moves and resizes windows when the resolution, scaling or set of displays changes, so
+    /// a cover can end up beside what it was hiding. Nobody can tell where that went, so the whole
+    /// screen is veiled instead and the user chooses the area again.
+    fn displays_changed(&mut self) {
+        // Windows also sends this when nothing moved (color depth, waking up): then the cover still fits.
+        // Covers that follow a window move along with it.
+        let misplaced = self.covers.iter().any(|c| c.window.is_none()) && monitors::monitors() != self.cover_displays;
+        self.veil_every_display |= misplaced;
+        if overlay::is_veiled() {
+            overlay::rebuild(&self.overlay_options());
+            self.veil_changed();
+        } else if misplaced {
+            self.veil(VeilTrigger::DisplayChange, None);
+        }
+        // If the veil couldn't be shown, a misplaced cover is still better than none.
+        if misplaced && overlay::is_veiled() {
+            crate::log::info("The displays changed, so the covers were replaced by the veil.");
+            self.covers.retain(|c| c.window.is_some());
+            self.refresh_covers();
+            let again = self.settings.covers_hotkey.map_or_else(|| "the cover shortcut".to_string(), |g| g.to_string());
+            self.notify("Your displays changed", &format!("Your cover might not hide the right part any more, so the whole screen is veiled. Unveil, then press {again} to cover an area again."), true);
+            self.update_tray();
+        }
+    }
+
+    fn covered_window_closed(&mut self) {
+        let before = self.covers.len();
+        self.covers.retain(|c| c.window.is_none_or(w::is_window));
+        if self.covers.len() == before {
+            return;
+        }
+        crate::log::info("A covered window was closed, so its cover is gone.");
+        self.refresh_covers();
+        self.update_tray();
+        self.notify("The covered window was closed", "Its cover is gone too. If you open it again, cover it again.", false);
+        crate::app::request_repaint();
     }
 
     fn cover_selected(&mut self) {
         let chosen = covers::take_selection();
-        crate::log::info(&format!("Cover selection finished (area: {}, already covered: {}).", chosen.is_some(), self.cover.is_some()));
-        if let Some(rect) = chosen {
-            if self.cover.is_none() {
-                self.cover = Some(CoverArea::new(rect.x, rect.y, rect.width, rect.height, self.settings.cover_look));
-                self.refresh_covers();
-                self.update_tray();
+        crate::log::info(&format!("Cover selection finished (area: {}, already covered: {}).", chosen.is_some(), self.covers.len()));
+        if let Some(Choice { rect, window }) = chosen {
+            match window {
+                // Already covered: the cover that is there keeps following it.
+                Some(window) if self.covers.iter().any(|c| c.window == Some(window)) => {}
+                Some(window) => self.covers.push(CoverArea::following(window, rect.x, rect.y, rect.width, rect.height)),
+                None => self.covers.push(CoverArea::new(rect.x, rect.y, rect.width, rect.height, self.settings.cover_look)),
             }
+            self.cover_displays = monitors::monitors();
+            self.refresh_covers();
+            self.update_tray();
         }
         if self.dashboard_open {
             crate::app::focus_dashboard();
@@ -626,6 +674,7 @@ impl Controller {
         }
         overlay::hide(&self.overlay_options(), false);
         self.previewing = false;
+        self.veil_every_display = false;
         self.end_activity();
         self.veil_changed();
     }
@@ -671,7 +720,7 @@ impl Controller {
             hint_persistent: persistent,
             double_click_to_unveil: self.settings.double_click_to_unveil || shortcut.is_none(),
             hide_cursor: self.settings.hide_cursor_while_veiled,
-            cover_all_monitors: self.settings.cover_all_monitors,
+            cover_all_monitors: self.settings.cover_all_monitors || self.veil_every_display,
             toggle_gesture: self.settings.toggle_hotkey,
             unveil_gesture: self.settings.unveil_hotkey,
         }
@@ -684,7 +733,7 @@ impl Controller {
             [s.toggle_hotkey, s.unveil_hotkey, s.panic_hotkey, s.next_scene_hotkey, s.covers_hotkey].into_iter().flatten().collect();
         let mode = if overlay::is_veiled() {
             veil_guard::GuardMode::Veil
-        } else if self.cover.is_some() {
+        } else if !self.covers.is_empty() {
             veil_guard::GuardMode::Cover
         } else {
             veil_guard::GuardMode::Off
@@ -723,12 +772,13 @@ impl Controller {
             MenuItem::Separator,
         ];
         let cover_shortcut = self.settings.covers_hotkey.map(|g| g.to_string());
-        items.push(if self.cover.is_some() {
-            // Only the shortcut removes a cover, so the menu just says how.
-            MenuItem::Note { text: "Part of the screen is covered. Uncover with".into(), shortcut: cover_shortcut }
+        if self.covers.is_empty() {
+            items.push(MenuItem::Action { id: MENU_COVER_ADD, text: "Cover part of the screen…".into(), shortcut: cover_shortcut, bold: false, checked: false });
         } else {
-            MenuItem::Action { id: MENU_COVER_ADD, text: "Cover part of the screen…".into(), shortcut: cover_shortcut, bold: false, checked: false }
-        });
+            items.push(MenuItem::Action { id: MENU_COVER_ADD, text: "Cover another part…".into(), shortcut: None, bold: false, checked: false });
+            // Only the shortcut removes covers, so the menu just says how.
+            items.push(MenuItem::Note { text: "Uncover everything with".into(), shortcut: cover_shortcut });
+        }
         items.extend([
             MenuItem::Separator,
             MenuItem::Submenu {

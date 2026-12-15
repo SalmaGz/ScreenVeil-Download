@@ -73,6 +73,16 @@ You're in a café, on a train, or at the office. Someone walks behind you... and
   </tr>
 </table>
 
+### 🆕 New: cover a window, wherever it goes
+
+<p align="center">
+  <img src="assets/cover-a-window.gif" width="720" alt="After Ctrl + Alt + B, clicking the chat window covers it. The cover moves with the chat, and the inbox clicked afterwards comes in front of it">
+</p>
+
+Press **Ctrl + Alt + B**, then **click a window** instead of dragging. Its cover moves and resizes with it, hides while it's minimized, and disappears when you close the window. Any other window you open still comes in front normally.
+
+Need to hide more than one thing? Use **+ Cover another** in the app or the tray menu. **Ctrl + Alt + B** removes all covers at once.
+
 🔒 **100% offline.** No account, no tracking, nothing is ever sent anywhere.
 
 🎨 **Six themes.** Four soft pastel ones (Blush, Lavender, Cream, Midnight) plus a sleek **Black** and a clean **White**, with any accent color you like.
