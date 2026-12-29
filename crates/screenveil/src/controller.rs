@@ -9,6 +9,7 @@ use std::collections::{BTreeMap, VecDeque};
 use std::ptr::{null, null_mut};
 use std::time::{Duration, Instant};
 
+use screenveil_core::i18n::{self, scene_name, tr, Key};
 use screenveil_core::scenes;
 use screenveil_core::storage::{AppDataStore, MAX_ACTIVITY_ENTRIES};
 use screenveil_core::*;
@@ -217,7 +218,8 @@ pub fn init(started_with_windows: bool) -> Result<(), String> {
         controller.dashboard_request = Some(DashboardMode::Dashboard);
     }
     if controller.has_hotkey_problem() {
-        controller.notify("Some shortcuts are unavailable", "Another app is using one of your ScreenVeil shortcuts. Open Shortcuts to pick a different one.", false);
+        let lang = controller.lang();
+        controller.notify(tr(lang, Key::notify_shortcuts_title), tr(lang, Key::notify_shortcuts_message), false);
     }
     let auto_veil = started_with_windows && controller.settings.auto_veil_on_startup && controller.settings.onboarding_completed;
     CONTROLLER.with(|c| *c.borrow_mut() = Some(controller));
@@ -414,6 +416,11 @@ const WM_WTSSESSION_CHANGE: u32 = 0x02B1;
 // --------------------------------------------------------------------------------- controller
 
 impl Controller {
+    /// The language the interface should use right now.
+    pub fn lang(&self) -> Language {
+        self.settings.language.resolve(system::system_language())
+    }
+
     fn handle(&mut self, command: Command) {
         match command {
             Command::Hotkey(HotkeyAction::Toggle) => self.toggle(VeilTrigger::Shortcut),
@@ -494,7 +501,8 @@ impl Controller {
     }
 
     pub fn duplicate_scene(&mut self, id: Uuid) {
-        if let Some(copy) = self.scene(id).map(PrivacyScene::duplicate) {
+        let lang = self.lang();
+        if let Some(copy) = self.scene(id).map(|scene| scene.duplicate(lang)) {
             self.add_scene(copy);
         }
     }
@@ -537,8 +545,9 @@ impl Controller {
     /// Lets the user drag out a part of the screen to cover, next to any existing covers (tray menu,
     /// dashboard).
     pub fn add_cover_area(&mut self) {
-        if !covers::start_selection() {
-            self.notify("Couldn't start choosing an area", "Something went wrong. Please try again.", true);
+        let lang = self.lang();
+        if !covers::start_selection(lang) {
+            self.notify(tr(lang, Key::notify_cover_failed_title), tr(lang, Key::notify_cover_failed_message), true);
         }
     }
 
@@ -568,8 +577,10 @@ impl Controller {
             crate::log::info("The displays changed, so the covers were replaced by the veil.");
             self.covers.retain(|c| c.window.is_some());
             self.refresh_covers();
-            let again = self.settings.covers_hotkey.map_or_else(|| "the cover shortcut".to_string(), |g| g.to_string());
-            self.notify("Your displays changed", &format!("Your cover might not hide the right part any more, so the whole screen is veiled. Unveil, then press {again} to cover an area again."), true);
+            let lang = self.lang();
+            let again = self.settings.covers_hotkey.map_or_else(|| tr(lang, Key::covers_fallback_shortcut).to_string(), |g| g.to_string());
+            let message = i18n::trf(lang, Key::notify_displays_message, &[("shortcut", &again)]);
+            self.notify(tr(lang, Key::notify_displays_title), &message, true);
             self.update_tray();
         }
     }
@@ -583,7 +594,8 @@ impl Controller {
         crate::log::info("A covered window was closed, so its cover is gone.");
         self.refresh_covers();
         self.update_tray();
-        self.notify("The covered window was closed", "Its cover is gone too. If you open it again, cover it again.", false);
+        let lang = self.lang();
+        self.notify(tr(lang, Key::notify_window_closed_title), tr(lang, Key::notify_window_closed_message), false);
         crate::app::request_repaint();
     }
 
@@ -649,21 +661,24 @@ impl Controller {
         if let Err(e) = overlay::show(&scene, &options, trigger == VeilTrigger::Panic) {
             crate::log::error("Showing the veil failed", &e);
             overlay::hide(&options, true);
-            self.notify("ScreenVeil couldn't veil your screen", "Something went wrong. Please try again.", true);
+            let lang = self.lang();
+            self.notify(tr(lang, Key::notify_veil_failed_title), tr(lang, Key::notify_veil_failed_message), true);
             self.veil_changed();
             return;
         }
 
         self.previewing = trigger == VeilTrigger::Preview;
         self.start_activity(&scene, trigger);
+        let lang = self.lang();
         let reason = match trigger {
-            VeilTrigger::Idle => Some(format!("You were away for {} min.", self.settings.idle_minutes)),
-            VeilTrigger::WindowsLock => Some("Windows was locked.".to_string()),
-            VeilTrigger::Startup => Some("ScreenVeil started with Windows.".to_string()),
+            VeilTrigger::Idle => Some(i18n::trf(lang, Key::notify_auto_reason_idle, &[("mins", &self.settings.idle_minutes.to_string())])),
+            VeilTrigger::WindowsLock => Some(tr(lang, Key::notify_auto_reason_lock).to_string()),
+            VeilTrigger::Startup => Some(tr(lang, Key::notify_auto_reason_startup).to_string()),
             _ => None,
         };
         if let Some(reason) = reason {
-            self.notify("Auto-Veil is on", &format!("{reason} Your screen is veiled — use your shortcut to unveil."), false);
+            let message = i18n::trf(lang, Key::notify_auto_message, &[("reason", &reason)]);
+            self.notify(tr(lang, Key::notify_auto_title), &message, false);
         }
         self.veil_changed();
     }
@@ -707,10 +722,11 @@ impl Controller {
         let toggle_works = self.status(HotkeyAction::Toggle) == HotkeyStatus::Active;
         let unveil_works = self.status(HotkeyAction::Unveil) == HotkeyStatus::Active;
         let shortcut = if toggle_works { self.settings.toggle_hotkey } else if unveil_works { self.settings.unveil_hotkey } else { None };
+        let lang = self.lang();
         let (hint, persistent) = match shortcut {
             // Without a working shortcut, always offer a visible, reliable way out.
-            None => (Some("Double-click anywhere to unveil".to_string()), true),
-            Some(g) if self.settings.show_unveil_hint => (Some(format!("Press {g} to unveil")), false),
+            None => (Some(tr(lang, Key::overlay_hint_double_click).to_string()), true),
+            Some(g) if self.settings.show_unveil_hint => (Some(i18n::trf(lang, Key::overlay_hint_press, &[("gesture", &g.to_string())])), false),
             Some(_) => (None, false),
         };
         OverlayOptions {
@@ -750,49 +766,63 @@ impl Controller {
     }
 
     fn update_tray(&self) {
+        let lang = self.lang();
         let text = match overlay::scene() {
-            Some(scene) if overlay::is_veiled() => format!("ScreenVeil · Veiled ({})", scene.name),
-            _ => "ScreenVeil · Screen visible".to_string(),
+            Some(scene) if overlay::is_veiled() => i18n::trf(lang, Key::tray_veiled, &[("scene", &scene_name(&scene, lang))]),
+            _ => tr(lang, Key::tray_visible).to_string(),
         };
         tray_tooltip(&text.chars().take(127).collect::<String>());
     }
 
     fn tray_menu(&self) -> Vec<MenuItem> {
+        let lang = self.lang();
         let veiled = overlay::is_veiled();
         let active = self.active_scene().id;
         let mut items = vec![
             MenuItem::Action {
                 id: MENU_TOGGLE,
-                text: if veiled { "Unveil screen".into() } else { "Veil screen".into() },
+                text: tr(lang, if veiled { Key::tray_unveil } else { Key::tray_veil }).into(),
                 shortcut: self.settings.toggle_hotkey.map(|g| g.to_string()),
                 bold: true,
                 checked: false,
             },
-            MenuItem::Action { id: MENU_PANIC, text: "Panic veil".into(), shortcut: self.settings.panic_hotkey.map(|g| g.to_string()), bold: false, checked: false },
+            MenuItem::Action {
+                id: MENU_PANIC,
+                text: tr(lang, Key::tray_panic).into(),
+                shortcut: self.settings.panic_hotkey.map(|g| g.to_string()),
+                bold: false,
+                checked: false,
+            },
             MenuItem::Separator,
         ];
         let cover_shortcut = self.settings.covers_hotkey.map(|g| g.to_string());
         if self.covers.is_empty() {
-            items.push(MenuItem::Action { id: MENU_COVER_ADD, text: "Cover part of the screen…".into(), shortcut: cover_shortcut, bold: false, checked: false });
+            items.push(MenuItem::Action { id: MENU_COVER_ADD, text: tr(lang, Key::tray_cover_part).into(), shortcut: cover_shortcut, bold: false, checked: false });
         } else {
-            items.push(MenuItem::Action { id: MENU_COVER_ADD, text: "Cover another part…".into(), shortcut: None, bold: false, checked: false });
+            items.push(MenuItem::Action { id: MENU_COVER_ADD, text: tr(lang, Key::tray_cover_another).into(), shortcut: None, bold: false, checked: false });
             // Only the shortcut removes covers, so the menu just says how.
-            items.push(MenuItem::Note { text: "Uncover everything with".into(), shortcut: cover_shortcut });
+            items.push(MenuItem::Note { text: tr(lang, Key::tray_uncover_with).into(), shortcut: cover_shortcut });
         }
         items.extend([
             MenuItem::Separator,
             MenuItem::Submenu {
-                text: "Scene".into(),
+                text: tr(lang, Key::tray_scene).into(),
                 items: self
                     .scenes
                     .iter()
                     .enumerate()
-                    .map(|(i, s)| MenuItem::Action { id: MENU_SCENE_BASE + i as u32, text: s.name.replace('&', "&&"), shortcut: None, bold: false, checked: s.id == active })
+                    .map(|(i, s)| MenuItem::Action {
+                        id: MENU_SCENE_BASE + i as u32,
+                        text: scene_name(s, lang).replace('&', "&&"),
+                        shortcut: None,
+                        bold: false,
+                        checked: s.id == active,
+                    })
                     .collect(),
             },
             MenuItem::Separator,
-            MenuItem::Action { id: MENU_OPEN, text: "Open ScreenVeil".into(), shortcut: None, bold: false, checked: false },
-            MenuItem::Action { id: MENU_EXIT, text: "Exit".into(), shortcut: None, bold: false, checked: false },
+            MenuItem::Action { id: MENU_OPEN, text: tr(lang, Key::tray_open).into(), shortcut: None, bold: false, checked: false },
+            MenuItem::Action { id: MENU_EXIT, text: tr(lang, Key::tray_exit).into(), shortcut: None, bold: false, checked: false },
         ]);
         items
     }
@@ -877,6 +907,13 @@ impl Controller {
         }
         if old.activity_log_enabled && !new.activity_log_enabled {
             self.current_entry = None;
+        }
+        if old.language != new.language {
+            if overlay::is_veiled() {
+                overlay::rebuild(&self.overlay_options());
+            }
+            self.update_tray();
+            crate::app::request_repaint();
         }
         let hotkeys_changed = HotkeyAction::ALL.iter().any(|a| old.hotkey(*a) != new.hotkey(*a));
         if hotkeys_changed && !keyhook::is_recording() {
@@ -1007,11 +1044,13 @@ impl Controller {
         }
         self.settings.tray_tip_shown = true;
         self.sync_settings();
+        let lang = self.lang();
         let shortcut = match self.settings.toggle_hotkey {
-            Some(g) => format!("Press {g} any time to veil your screen."),
-            None => "Use the tray icon to veil your screen.".to_string(),
+            Some(g) => i18n::trf(lang, Key::notify_tray_press, &[("gesture", &g.to_string())]),
+            None => tr(lang, Key::notify_tray_use_icon).to_string(),
         };
-        self.notify("ScreenVeil is still here", &format!("It's waiting quietly in the notification area. {shortcut}"), true);
+        let message = i18n::trf(lang, Key::notify_tray_message, &[("shortcut", &shortcut)]);
+        self.notify(tr(lang, Key::notify_tray_title), &message, true);
     }
 
     /// Closes ScreenVeil, first asking for the owner's Windows PIN or password if that protection
@@ -1021,7 +1060,8 @@ impl Controller {
             return;
         }
         if self.settings.ask_password_to_exit {
-            self.confirm_owner(AUTH_EXIT, "Confirm it's you to close ScreenVeil.");
+            let message = tr(self.lang(), Key::auth_exit_message);
+            self.confirm_owner(AUTH_EXIT, message);
         } else {
             self.exit();
         }
@@ -1030,7 +1070,8 @@ impl Controller {
     /// Turns off the exit protection, after confirming it's the owner.
     pub fn request_turn_off_exit_protection(&mut self) {
         if self.settings.ask_password_to_exit {
-            self.confirm_owner(AUTH_TURN_OFF_PROTECTION, "Confirm it's you to let anyone close ScreenVeil.");
+            let message = tr(self.lang(), Key::auth_turn_off_message);
+            self.confirm_owner(AUTH_TURN_OFF_PROTECTION, message);
         }
     }
 

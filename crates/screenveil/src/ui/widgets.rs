@@ -1,6 +1,8 @@
 //! Small custom widgets in ScreenVeil's soft, pastel style.
 
+use chrono::{DateTime, Datelike, Local, Timelike};
 use eframe::egui::{self, Color32, CornerRadius, RichText, Sense, Stroke, Vec2};
+use screenveil_core::{i18n, Key, Language};
 
 use super::{semibold, Palette};
 
@@ -213,21 +215,25 @@ pub fn logo(ui: &mut egui::Ui, p: &Palette, size: f32) {
     painter.rect_filled(egui::Rect::from_min_max(egui::pos2(inner.center().x + 1.0, inner.min.y), inner.max), CornerRadius::same(3), Color32::from_white_alpha(170));
 }
 
-pub fn plural(count: usize, noun: &str) -> String {
-    if count == 1 {
-        format!("1 {noun}")
+pub fn plural(lang: Language, count: usize, one: Key, many: Key) -> String {
+    i18n::plural(lang, count, one, many)
+}
+
+pub fn format_duration(lang: Language, d: chrono::Duration) -> String {
+    let secs = d.num_seconds().max(0);
+    if secs < 60 {
+        i18n::trf(lang, Key::duration_secs, &[("secs", &secs.to_string())])
+    } else if secs < 3600 {
+        i18n::trf(lang, Key::duration_mins, &[("mins", &(secs / 60).to_string())])
     } else {
-        format!("{count} {noun}s")
+        i18n::trf(lang, Key::duration_hm, &[("hours", &(secs / 3600).to_string()), ("mins", &format!("{:02}", (secs % 3600) / 60))])
     }
 }
 
-pub fn format_duration(d: chrono::Duration) -> String {
-    let secs = d.num_seconds().max(0);
-    if secs < 60 {
-        format!("{secs} s")
-    } else if secs < 3600 {
-        format!("{} min", secs / 60)
-    } else {
-        format!("{} h {:02} min", secs / 3600, (secs % 3600) / 60)
+/// A short date and time for the activity list, in the language's own order.
+pub fn format_when(lang: Language, when: &DateTime<Local>) -> String {
+    match lang {
+        Language::English => when.format("%a %d %b, %H:%M").to_string(),
+        Language::Chinese => format!("{}月{}日 {:02}:{:02}", when.month(), when.day(), when.hour(), when.minute()),
     }
 }

@@ -7,6 +7,7 @@ use chrono::{DateTime, FixedOffset, Local};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use uuid::Uuid;
 
+use crate::i18n::{tr, trf, Key, Language, UiLanguage};
 use crate::scenes::defaults;
 
 // ------------------------------------------------------------------------------------------ enums
@@ -39,13 +40,13 @@ impl SceneStyle {
         Self::ALL.contains(&self)
     }
 
-    pub fn label(self) -> &'static str {
+    pub fn label(self, lang: Language) -> &'static str {
         match self {
-            Self::Blur => "Blur",
-            Self::Solid => "Solid color",
-            Self::Gradient => "Gradient",
-            Self::Image => "Picture",
-            Self::Desktop => "Laptop wallpaper",
+            Self::Blur => tr(lang, Key::scene_style_blur),
+            Self::Solid => tr(lang, Key::scene_style_solid),
+            Self::Gradient => tr(lang, Key::scene_style_gradient),
+            Self::Image => tr(lang, Key::scene_style_image),
+            Self::Desktop => tr(lang, Key::scene_style_desktop),
         }
     }
 }
@@ -63,10 +64,10 @@ pub enum CoverLook {
 impl CoverLook {
     pub const ALL: [CoverLook; 2] = [Self::Blur, Self::Wallpaper];
 
-    pub fn label(self) -> &'static str {
+    pub fn label(self, lang: Language) -> &'static str {
         match self {
-            Self::Blur => "Blur",
-            Self::Wallpaper => "Laptop wallpaper",
+            Self::Blur => tr(lang, Key::cover_look_blur),
+            Self::Wallpaper => tr(lang, Key::cover_look_wallpaper),
         }
     }
 }
@@ -122,6 +123,15 @@ pub enum BlurLevel {
 
 impl BlurLevel {
     pub const ALL: [BlurLevel; 4] = [Self::Slight, Self::Medium, Self::Strong, Self::Complete];
+
+    pub fn label(self, lang: Language) -> &'static str {
+        match self {
+            Self::Slight => tr(lang, Key::blur_slight),
+            Self::Medium => tr(lang, Key::blur_medium),
+            Self::Strong => tr(lang, Key::blur_strong),
+            Self::Complete => tr(lang, Key::blur_complete),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
@@ -137,6 +147,17 @@ pub enum SceneDecoration {
 
 impl SceneDecoration {
     pub const ALL: [SceneDecoration; 6] = [Self::None, Self::Clouds, Self::Stars, Self::Sparkles, Self::Notebook, Self::Document];
+
+    pub fn label(self, lang: Language) -> &'static str {
+        match self {
+            Self::None => tr(lang, Key::decoration_none),
+            Self::Clouds => tr(lang, Key::decoration_clouds),
+            Self::Stars => tr(lang, Key::decoration_stars),
+            Self::Sparkles => tr(lang, Key::decoration_sparkles),
+            Self::Notebook => tr(lang, Key::decoration_notebook),
+            Self::Document => tr(lang, Key::decoration_document),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
@@ -150,6 +171,15 @@ pub enum SceneTransition {
 
 impl SceneTransition {
     pub const ALL: [SceneTransition; 4] = [Self::Instant, Self::Fade, Self::Curtain, Self::Bloom];
+
+    pub fn label(self, lang: Language) -> &'static str {
+        match self {
+            Self::Instant => tr(lang, Key::transition_instant),
+            Self::Fade => tr(lang, Key::transition_fade),
+            Self::Curtain => tr(lang, Key::transition_curtain),
+            Self::Bloom => tr(lang, Key::transition_bloom),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
@@ -196,6 +226,17 @@ impl AppTheme {
 
     pub const BLACK_ACCENT: &'static str = "#4F8CFF";
     pub const WHITE_ACCENT: &'static str = "#2F3542";
+
+    pub fn label(self, lang: Language) -> &'static str {
+        match self {
+            Self::Blush => tr(lang, Key::theme_blush),
+            Self::Lavender => tr(lang, Key::theme_lavender),
+            Self::Cream => tr(lang, Key::theme_cream),
+            Self::Midnight => tr(lang, Key::theme_midnight),
+            Self::Black => tr(lang, Key::theme_black),
+            Self::White => tr(lang, Key::theme_white),
+        }
+    }
 }
 
 /// What caused a veil to appear. Recorded (locally) in the activity history.
@@ -215,17 +256,17 @@ pub enum VeilTrigger {
 }
 
 impl VeilTrigger {
-    pub fn label(self) -> &'static str {
+    pub fn label(self, lang: Language) -> &'static str {
         match self {
-            Self::Shortcut => "Shortcut",
-            Self::Dashboard => "Dashboard",
-            Self::Tray => "Tray",
-            Self::Panic => "Panic",
-            Self::WindowsLock => "Windows lock",
-            Self::Idle => "Idle",
-            Self::Startup => "Startup",
-            Self::DisplayChange => "Displays changed",
-            Self::Preview => "Preview",
+            Self::Shortcut => tr(lang, Key::trigger_shortcut),
+            Self::Dashboard => tr(lang, Key::trigger_dashboard),
+            Self::Tray => tr(lang, Key::trigger_tray),
+            Self::Panic => tr(lang, Key::trigger_panic),
+            Self::WindowsLock => tr(lang, Key::trigger_windows_lock),
+            Self::Idle => tr(lang, Key::trigger_idle),
+            Self::Startup => tr(lang, Key::trigger_startup),
+            Self::DisplayChange => tr(lang, Key::trigger_display_change),
+            Self::Preview => tr(lang, Key::trigger_preview),
         }
     }
 }
@@ -246,24 +287,24 @@ impl HotkeyAction {
         Self::ALL.into_iter().find(|a| *a as i32 == id)
     }
 
-    pub fn name(self) -> &'static str {
+    pub fn name(self, lang: Language) -> &'static str {
         match self {
-            Self::Toggle => "Veil / unveil",
-            Self::Panic => "Panic veil",
-            Self::NextScene => "Next scene",
-            Self::Unveil => "Unveil only",
-            Self::Covers => "Cover part of the screen",
+            Self::Toggle => tr(lang, Key::hotkey_toggle_name),
+            Self::Panic => tr(lang, Key::hotkey_panic_name),
+            Self::NextScene => tr(lang, Key::hotkey_next_name),
+            Self::Unveil => tr(lang, Key::hotkey_unveil_name),
+            Self::Covers => tr(lang, Key::hotkey_covers_name),
         }
     }
 
     /// Short description used inside sentences ("your veil shortcut").
-    pub fn noun(self) -> &'static str {
+    pub fn noun(self, lang: Language) -> &'static str {
         match self {
-            Self::Toggle => "veil",
-            Self::Panic => "panic",
-            Self::NextScene => "next-scene",
-            Self::Unveil => "unveil",
-            Self::Covers => "cover",
+            Self::Toggle => tr(lang, Key::hotkey_toggle_noun),
+            Self::Panic => tr(lang, Key::hotkey_panic_noun),
+            Self::NextScene => tr(lang, Key::hotkey_next_noun),
+            Self::Unveil => tr(lang, Key::hotkey_unveil_noun),
+            Self::Covers => tr(lang, Key::hotkey_covers_noun),
         }
     }
 }
@@ -433,16 +474,16 @@ impl HotkeyGesture {
     }
 
     /// Returns a friendly error when the gesture would be unusable or would block normal typing.
-    pub fn validation_error(&self) -> Option<&'static str> {
+    pub fn validation_error(&self) -> Option<Key> {
         if !virtual_keys::is_known(self.virtual_key) {
-            return Some("That key isn't supported for shortcuts.");
+            return Some(Key::hotkey_err_unsupported);
         }
         if virtual_keys::is_modifier(self.virtual_key) {
-            return Some("Finish the shortcut with a regular key, like a letter.");
+            return Some(Key::hotkey_err_modifier);
         }
         let strong = self.modifiers.0 & (HotkeyModifiers::CONTROL.0 | HotkeyModifiers::ALT.0 | HotkeyModifiers::WINDOWS.0) != 0;
         if !strong && !virtual_keys::is_standalone_allowed(self.virtual_key) {
-            return Some("Add Ctrl, Alt or Win so the shortcut doesn't interfere with typing.");
+            return Some(Key::hotkey_err_weak);
         }
         None
     }
@@ -550,6 +591,8 @@ pub struct AppSettings {
     pub activity_log_enabled: bool,
     pub theme: AppTheme,
     pub accent_color: String,
+    /// Interface language; missing in older files and then follows Windows.
+    pub language: UiLanguage,
     pub animations_enabled: bool,
     pub transition_milliseconds: i32,
     pub start_with_windows: bool,
@@ -624,6 +667,7 @@ impl Default for AppSettings {
             activity_log_enabled: true,
             theme: AppTheme::Blush,
             accent_color: "#E58FB8".to_string(),
+            language: UiLanguage::System,
             animations_enabled: true,
             transition_milliseconds: 280,
             start_with_windows: false,
@@ -705,18 +749,16 @@ impl PrivacyScene {
     }
 
     /// Short human-readable description, e.g. "Gradient · Clouds · Fade".
-    pub fn summary(&self) -> String {
+    pub fn summary(&self, lang: Language) -> String {
         let mut look = match self.style {
-            SceneStyle::Blur => format!("{:?} blur", self.blur_level),
-            SceneStyle::Solid => "Solid color".to_string(),
-            SceneStyle::Gradient => "Gradient".to_string(),
-            SceneStyle::Image => "Custom image".to_string(),
-            SceneStyle::Desktop => "Laptop wallpaper".to_string(),
+            SceneStyle::Blur => trf(lang, Key::summary_blur, &[("level", self.blur_level.label(lang))]),
+            _ => self.style.label(lang).to_string(),
         };
         if self.decoration != SceneDecoration::None && self.style != SceneStyle::Desktop {
-            look.push_str(&format!(" · {:?}", self.decoration));
+            look.push_str(" · ");
+            look.push_str(self.decoration.label(lang));
         }
-        format!("{look} · {:?}", self.transition)
+        format!("{look} · {}", self.transition.label(lang))
     }
 
     /// Copies every visual setting from `other`, keeping this scene's identity.
@@ -728,8 +770,9 @@ impl PrivacyScene {
     }
 
     /// A new, user-owned scene based on this one.
-    pub fn duplicate(&self) -> PrivacyScene {
-        PrivacyScene { id: Uuid::new_v4(), is_built_in: false, name: format!("{} (copy)", self.name), ..self.clone() }
+    pub fn duplicate(&self, lang: Language) -> PrivacyScene {
+        let name = trf(lang, Key::scene_copy_name, &[("name", &self.name)]);
+        PrivacyScene { id: Uuid::new_v4(), is_built_in: false, name, ..self.clone() }
     }
 }
 
@@ -890,6 +933,8 @@ mod tests {
         assert!(json.contains("\"UnveilHotkey\":null"));
         let back: AppSettings = serde_json::from_str(&json).unwrap();
         assert_eq!(back, settings);
+        assert!(json.contains("\"Language\":\"System\""), "{json}");
+        assert_eq!(back.language, UiLanguage::System);
     }
 
     #[test]
@@ -899,6 +944,7 @@ mod tests {
         assert_eq!(s.theme, AppTheme::Midnight);
         // Fields that are missing keep their defaults.
         assert_eq!(s.panic_hotkey, Some(AppSettings::DEFAULT_PANIC_HOTKEY));
+        assert_eq!(s.language, UiLanguage::System);
     }
 
     #[test]
@@ -981,19 +1027,23 @@ mod tests {
     #[test]
     fn duplicate_creates_an_independent_user_scene() {
         let original = defaults::create().remove(0);
-        let copy = original.duplicate();
+        let copy = original.duplicate(Language::English);
         assert_ne!(copy.id, original.id);
         assert!(!copy.is_built_in);
         assert_eq!(copy.name, "Frosted Glass (copy)");
         assert_eq!(copy.style, original.style);
+        let chinese = original.duplicate(Language::Chinese);
+        assert_eq!(chinese.name, "Frosted Glass（副本）");
     }
 
     #[test]
     fn summary_describes_the_look() {
         let mut scene = PrivacyScene { style: SceneStyle::Gradient, decoration: SceneDecoration::Clouds, ..Default::default() };
-        assert_eq!(scene.summary(), "Gradient · Clouds · Fade");
+        assert_eq!(scene.summary(Language::English), "Gradient · Clouds · Fade");
+        assert_eq!(scene.summary(Language::Chinese), "渐变 · 云朵 · 淡入淡出");
         scene.style = SceneStyle::Blur;
         scene.blur_level = BlurLevel::Medium;
-        assert_eq!(scene.summary(), "Medium blur · Clouds · Fade");
+        assert_eq!(scene.summary(Language::English), "Medium blur · Clouds · Fade");
+        assert_eq!(scene.summary(Language::Chinese), "模糊（中等） · 云朵 · 淡入淡出");
     }
 }

@@ -23,8 +23,9 @@ use std::mem::size_of;
 use std::ptr::{null, null_mut};
 use std::time::{Duration, Instant};
 
+use screenveil_core::i18n::{tr, Key};
 use screenveil_core::imaging::{box_blur, downscale, BlurProfile};
-use screenveil_core::{BlurLevel, CoverArea, CoverLook, PrivacyScene, Rgba, SceneStyle};
+use screenveil_core::{BlurLevel, CoverArea, CoverLook, Language, PrivacyScene, Rgba, SceneStyle};
 use tiny_skia::{FilterQuality, Pixmap, PixmapPaint, Transform};
 use uuid::Uuid;
 use windows_sys::Win32::Foundation::*;
@@ -107,6 +108,7 @@ struct Selection {
     scale: f32,
     was_active: bool,
     started: Instant,
+    lang: Language,
 }
 
 thread_local! {
@@ -491,7 +493,7 @@ pub fn take_selection() -> Option<Choice> {
 }
 
 /// Shows the dimmed layer where the user drags out a new cover area.
-pub fn start_selection() -> bool {
+pub fn start_selection(lang: Language) -> bool {
     if is_selecting() {
         return true;
     }
@@ -505,7 +507,7 @@ pub fn start_selection() -> bool {
     };
     let scale = monitors::monitors().iter().find(|m| m.is_primary).map(|m| m.scale).unwrap_or(1.0);
     let class = w::register_class("ScreenVeil.SelectArea", select_proc, 0);
-    let title = wide("Choose an area to cover");
+    let title = wide(tr(lang, Key::covers_select_title));
     let handle = unsafe {
         CreateWindowExW(
             WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_LAYERED,
@@ -528,7 +530,7 @@ pub fn start_selection() -> bool {
     }
     crate::log::info("Choosing an area to cover.");
     RESULT.with(|r| r.borrow_mut().take());
-    SELECTION.with(|s| *s.borrow_mut() = Some((handle, Selection { origin: (vx, vy), anchor: None, current: (0, 0), scale, was_active: false, started: Instant::now() })));
+    SELECTION.with(|s| *s.borrow_mut() = Some((handle, Selection { origin: (vx, vy), anchor: None, current: (0, 0), scale, was_active: false, started: Instant::now(), lang })));
     unsafe {
         SetLayeredWindowAttributes(hwnd(handle), KEY, 150, LWA_ALPHA | LWA_COLORKEY);
         SetWindowPos(hwnd(handle), HWND_TOPMOST, vx, vy, vw, vh, SWP_SHOWWINDOW);
@@ -594,7 +596,7 @@ fn pill(text: &str, scale: f32) -> (Vec<u8>, i32, i32) {
 
 unsafe fn paint_selection(h: HWND, dc: HDC) {
     let (cw, ch) = client_size(h);
-    let Some((anchor, current, scale)) = SELECTION.with(|s| s.try_borrow().ok().and_then(|s| s.as_ref().map(|(_, sel)| (sel.anchor, sel.current, sel.scale)))) else { return };
+    let Some((anchor, current, scale, lang)) = SELECTION.with(|s| s.try_borrow().ok().and_then(|s| s.as_ref().map(|(_, sel)| (sel.anchor, sel.current, sel.scale, sel.lang)))) else { return };
     let memory = CreateCompatibleDC(dc);
     let bitmap = CreateCompatibleBitmap(dc, cw.max(1), ch.max(1));
     let previous = SelectObject(memory, bitmap);
@@ -604,7 +606,7 @@ unsafe fn paint_selection(h: HWND, dc: HDC) {
     FillRect(memory, &full, dim);
     DeleteObject(dim);
 
-    let (text, tw, th) = pill("Drag over the part of the screen you want to cover   ·   Click a window to cover it wherever it goes   ·   Esc to cancel", scale);
+    let (text, tw, th) = pill(tr(lang, Key::covers_select_hint), scale);
     stretch_bgra(memory, ((cw - tw) / 2, (40.0 * scale) as i32, tw, th), &text, tw, th);
 
     if let Some(anchor) = anchor {

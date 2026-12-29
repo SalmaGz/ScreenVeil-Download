@@ -5,7 +5,8 @@ use std::path::{Path, PathBuf};
 use std::ptr::{null, null_mut};
 
 use windows_sys::Win32::Foundation::*;
-use windows_sys::Win32::Globalization::{GetDateFormatEx, GetTimeFormatEx, DATE_SHORTDATE, TIME_NOSECONDS};
+use screenveil_core::Language;
+use windows_sys::Win32::Globalization::{GetDateFormatEx, GetTimeFormatEx, GetUserDefaultUILanguage, DATE_SHORTDATE, TIME_NOSECONDS};
 use windows_sys::Win32::System::Power::{CallNtPowerInformation, SystemExecutionState, ES_DISPLAY_REQUIRED};
 use windows_sys::Win32::System::Registry::*;
 use windows_sys::Win32::System::RemoteDesktop::{WTSRegisterSessionNotification, WTSUnRegisterSessionNotification, NOTIFY_FOR_THIS_SESSION};
@@ -20,6 +21,18 @@ use super::{from_wide, hwnd, wide, Hwnd};
 
 const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 const RUN_VALUE: &str = "ScreenVeil";
+
+/// The interface language Windows is set to. Chinese (any region) maps to Chinese for now.
+pub fn system_language() -> Language {
+    static LANGUAGE: std::sync::OnceLock<Language> = std::sync::OnceLock::new();
+    *LANGUAGE.get_or_init(|| {
+        let primary = unsafe { GetUserDefaultUILanguage() } & 0x3FF;
+        match primary {
+            0x04 => Language::Chinese,
+            _ => Language::English,
+        }
+    })
+}
 
 /// Optional "start with Windows": the per-user Run key (no admin rights needed), or the package's
 /// startup task when ScreenVeil was installed from the Microsoft Store.

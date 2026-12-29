@@ -11,7 +11,8 @@ use std::time::Duration;
 
 use eframe::egui::{self, Color32, FontFamily, FontId, Pos2, Rect, RichText, Vec2};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-use screenveil_core::{AppTheme, PrivacyScene, Rgba};
+use screenveil_core::i18n::{tr, Key};
+use screenveil_core::{AppTheme, Language, PrivacyScene, Rgba};
 use uuid::Uuid;
 
 use crate::controller::{self, Controller, DashboardMode};
@@ -127,8 +128,16 @@ pub fn setup_fonts(ctx: &egui::Context) {
     let semi = load("segoe-semibold", "seguisb.ttf");
     let thin = load("segoe-light", "segoeuil.ttf");
     let symbol = load("segoe-symbol", "seguisym.ttf");
+    // Chinese needs its own glyphs; Segoe UI has none. Microsoft YaHei ships with Windows.
+    let cjk = match ["msyh.ttc", "simsun.ttc"].iter().find_map(|f| std::fs::read(dir.join(f)).ok()) {
+        Some(bytes) => {
+            fonts.font_data.insert("cjk".to_string(), Arc::new(egui::FontData::from_owned(bytes)));
+            true
+        }
+        None => false,
+    };
     let defaults = fonts.families.get(&FontFamily::Proportional).cloned().unwrap_or_default();
-    let mut chain = |first: Option<&str>| {
+    let chain = |first: Option<&str>| {
         let mut list: Vec<String> = Vec::new();
         if let Some(f) = first {
             list.push(f.to_string());
@@ -140,6 +149,9 @@ pub fn setup_fonts(ctx: &egui::Context) {
             list.push("segoe-symbol".into());
         }
         list.extend(defaults.iter().cloned());
+        if cjk {
+            list.push("cjk".into());
+        }
         list.dedup();
         list
     };
@@ -302,18 +314,30 @@ impl Page {
             .unwrap_or(Page::Home)
     }
 
-    fn label(self) -> (&'static str, &'static str) {
-        match self {
-            Page::Home => ("⌂", "Home"),
-            Page::Scenes => ("🖼", "Privacy scenes"),
-            Page::Covers => ("▣", "Cover areas"),
-            Page::Shortcuts => ("⌨", "Shortcuts"),
-            Page::AutoVeil => ("⏱", "Auto-Veil"),
-            Page::Protection => ("🛡", "Protection"),
-            Page::Appearance => ("🎨", "Appearance"),
-            Page::Activity => ("📋", "Activity"),
-            Page::General => ("⚙", "General"),
-        }
+    fn label(self, lang: Language) -> (&'static str, &'static str) {
+        let text = match self {
+            Page::Home => Key::page_home,
+            Page::Scenes => Key::page_scenes,
+            Page::Covers => Key::page_covers,
+            Page::Shortcuts => Key::page_shortcuts,
+            Page::AutoVeil => Key::page_auto_veil,
+            Page::Protection => Key::page_protection,
+            Page::Appearance => Key::page_appearance,
+            Page::Activity => Key::page_activity,
+            Page::General => Key::page_general,
+        };
+        let icon = match self {
+            Page::Home => "⌂",
+            Page::Scenes => "🖼",
+            Page::Covers => "▣",
+            Page::Shortcuts => "⌨",
+            Page::AutoVeil => "⏱",
+            Page::Protection => "🛡",
+            Page::Appearance => "🎨",
+            Page::Activity => "📋",
+            Page::General => "⚙",
+        };
+        (icon, tr(lang, text))
     }
 }
 
@@ -337,12 +361,12 @@ pub enum DialogAction {
 }
 
 impl Dialog {
-    pub fn inform(title: &str, message: &str) -> Self {
-        Self { title: title.into(), message: message.into(), confirm: "Got it".into(), danger: false, cancel: None, action: DialogAction::None }
+    pub fn inform(title: &str, message: &str, lang: Language) -> Self {
+        Self { title: title.into(), message: message.into(), confirm: tr(lang, Key::common_got_it).into(), danger: false, cancel: None, action: DialogAction::None }
     }
 
-    pub fn confirm(title: &str, message: &str, confirm: &str, danger: bool, action: DialogAction) -> Self {
-        Self { title: title.into(), message: message.into(), confirm: confirm.into(), danger, cancel: Some("Cancel".into()), action }
+    pub fn confirm(title: &str, message: &str, confirm: &str, danger: bool, action: DialogAction, lang: Language) -> Self {
+        Self { title: title.into(), message: message.into(), confirm: confirm.into(), danger, cancel: Some(tr(lang, Key::dialog_cancel).into()), action }
     }
 }
 
@@ -381,6 +405,7 @@ impl Dashboard {
 
     fn sidebar(&mut self, ui: &mut egui::Ui, c: &mut Controller) {
         let p = self.palette.clone();
+        let lang = c.lang();
         ui.add_space(18.0);
         ui.horizontal(|ui| {
             ui.add_space(6.0);
@@ -389,7 +414,7 @@ impl Dashboard {
         });
         ui.add_space(18.0);
         for page in Page::ALL {
-            let (icon, label) = page.label();
+            let (icon, label) = page.label(lang);
             let selected = self.page == page && self.editor.is_none();
             if widgets::nav_item(ui, &p, icon, label, selected).clicked() {
                 if self.editor.is_some() {
@@ -406,7 +431,7 @@ impl Dashboard {
                 ui.add_space(10.0);
                 let (rect, _) = ui.allocate_exact_size(Vec2::splat(10.0), egui::Sense::hover());
                 ui.painter().circle_filled(rect.center(), 4.5, if veiled { p.accent } else { p.success });
-                ui.label(RichText::new(if veiled { "Screen veiled" } else { "Screen visible" }).color(p.muted));
+                ui.label(RichText::new(tr(lang, if veiled { Key::sidebar_screen_veiled } else { Key::sidebar_screen_visible })).color(p.muted));
             });
         });
     }
@@ -415,7 +440,15 @@ impl Dashboard {
     pub fn close_editor(&mut self, c: &mut Controller, then: Option<Page>) {
         if let Some(editor) = &self.editor {
             if editor.is_dirty(c) {
-                self.dialog = Some(Dialog::confirm("Discard your changes?", "This scene has changes that haven't been saved.", "Discard", true, DialogAction::DiscardEditor));
+                let lang = c.lang();
+                self.dialog = Some(Dialog::confirm(
+                    tr(lang, Key::dialog_discard_title),
+                    tr(lang, Key::dialog_discard_message),
+                    tr(lang, Key::dialog_discard_confirm),
+                    true,
+                    DialogAction::DiscardEditor,
+                    lang,
+                ));
                 if let Some(page) = then {
                     self.page = page;
                 }

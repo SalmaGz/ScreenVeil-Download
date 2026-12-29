@@ -12,6 +12,7 @@ use crate::models::{AppSettings, PrivacyScene};
 pub mod defaults {
     use uuid::{uuid, Uuid};
 
+    use crate::i18n::{tr, Key, Language};
     use crate::models::*;
 
     pub const FROSTED_GLASS_ID: Uuid = uuid!("6f1c2b9e-0a51-4d0e-9b52-1c3a7f2d0005");
@@ -25,8 +26,9 @@ pub mod defaults {
     pub const DO_NOT_DISTURB_ID: Uuid = uuid!("6f1c2b9e-0a51-4d0e-9b52-1c3a7f2d0004");
     pub const WORKSPACE_ID: Uuid = uuid!("6f1c2b9e-0a51-4d0e-9b52-1c3a7f2d0006");
 
-    pub const MESSAGE_SUGGESTIONS: [&str; 5] =
-        ["Taking a little break.", "Focus mode activated.", "Nothing to see here.", "Be right back.", "Do not disturb."];
+    pub fn message_suggestions(lang: Language) -> [&'static str; 5] {
+        [Key::message_break, Key::message_focus, Key::message_nothing, Key::message_brb, Key::message_dnd].map(|key| tr(lang, key))
+    }
 
     fn s(text: &str) -> String {
         text.to_string()

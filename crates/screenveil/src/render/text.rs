@@ -15,6 +15,8 @@ pub struct Fonts {
     pub semibold: Option<FontArc>,
     /// Segoe UI Symbol, for characters the main fonts don't have (✓, ★, arrows…).
     pub symbol: Option<FontArc>,
+    /// Microsoft YaHei, for Chinese characters Segoe UI doesn't have.
+    pub cjk: Option<FontArc>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -39,6 +41,8 @@ pub fn fonts() -> &'static Fonts {
             light: load("segoeuil.ttf").or_else(|| regular.clone()),
             semibold: load("seguisb.ttf").or_else(|| regular.clone()),
             symbol: load("seguisym.ttf"),
+            // The first face of a `.ttc` collection is what `try_from_vec` reads.
+            cjk: load("msyh.ttc").or_else(|| load("simsun.ttc")),
             regular,
         }
     })
@@ -60,7 +64,7 @@ fn px_scale(font: &FontArc, em: f32) -> PxScale {
     PxScale::from(em * font.height_unscaled() / upem)
 }
 
-/// Picks the font that can draw `c` (main font first, then Segoe UI Symbol).
+/// Picks the font that can draw `c` (main font first, then Segoe UI Symbol, then Microsoft YaHei).
 fn glyph_font<'a>(main: &'a FontArc, c: char) -> (&'a FontArc, GlyphId) {
     let id = main.glyph_id(c);
     if id.0 == 0 && !c.is_whitespace() {
@@ -68,6 +72,12 @@ fn glyph_font<'a>(main: &'a FontArc, c: char) -> (&'a FontArc, GlyphId) {
             let sid = symbol.glyph_id(c);
             if sid.0 != 0 {
                 return (symbol, sid);
+            }
+        }
+        if let Some(cjk) = fonts().cjk.as_ref() {
+            let cid = cjk.glyph_id(c);
+            if cid.0 != 0 {
+                return (cjk, cid);
             }
         }
     }

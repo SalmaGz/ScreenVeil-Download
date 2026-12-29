@@ -4,6 +4,7 @@
 use std::cell::{Cell, RefCell};
 
 use eframe::egui;
+use screenveil_core::i18n::{tr, Key};
 
 use crate::controller::{self, DashboardMode};
 
@@ -94,8 +95,9 @@ pub fn run_dashboard(mode: DashboardMode) {
         DashboardMode::Dashboard => ([1080.0, 740.0], [860.0, 580.0]),
         DashboardMode::Onboarding => ([720.0, 600.0], [640.0, 540.0]),
     };
+    let lang = controller::with(|c| c.lang()).unwrap_or_default();
     let mut viewport = egui::ViewportBuilder::default()
-        .with_title(if mode == DashboardMode::Onboarding { "Welcome to ScreenVeil" } else { "ScreenVeil" })
+        .with_title(if mode == DashboardMode::Onboarding { tr(lang, Key::window_welcome_title) } else { "ScreenVeil" })
         .with_app_id("ScreenVeil")
         .with_inner_size(size)
         .with_min_inner_size(min);
@@ -135,6 +137,9 @@ pub fn run_dashboard(mode: DashboardMode) {
     controller::with(|c| c.set_dashboard_window(0));
     if let Err(e) = result {
         crate::log::error("The dashboard window failed", &e.to_string());
-        controller::with(|c| c.notify("ScreenVeil's window couldn't open", "Your shortcuts and the tray menu still work.", true));
+        controller::with(|c| {
+            let lang = c.lang();
+            c.notify(tr(lang, Key::notify_window_failed_title), tr(lang, Key::notify_window_failed_message), true);
+        });
     }
 }
